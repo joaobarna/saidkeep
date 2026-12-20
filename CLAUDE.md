@@ -16,11 +16,3 @@ App de Windows que transcreve reuniões localmente (Whisper) e leva a transcriç
 
 ## Gerados e ignorados pelo Git
 `*.spec`, `build/`, `dist/`, `__pycache__/`.
-
-## Stand by (VM 101)
-Esta thread é parada automaticamente depois de 24 h sem mensagem do João (para economizar RAM do servidor). **No final da resposta final de cada turno** (não nas mensagens intermediárias entre ferramentas, e não em confirmações de uma linha), acrescente exatamente este aviso, com o bloco de código, para o João copiar e colar na thread [SERVER] se a thread estiver parada quando ele voltar:
-
-💤 Se eu ficar 24 h parada, para me acordar cole no [SERVER]:
-```
-acorda o saidkeep
-```
