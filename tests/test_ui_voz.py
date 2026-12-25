@@ -115,8 +115,85 @@ def test_studio_install_choose_compare_and_close(app, tmp_path, monkeypatch):
             pass
         raise engines.Cancelled()
     monkeypatch.setattr(engines, "install", slow)
-    d.show()
     d.install(["qwen3"])
-    d.reject()                      # fechar no meio: cancela, espera parar e só então fecha
-    assert d.isVisible()
-    _wait(app, lambda: not d.isVisible())
+    d.cancel()
+    _wait(app, lambda: not d.busy())
+    assert started and d.status.text() == "Cancelado."
+
+
+def test_page_opens_recorder_and_batch_in_place(app, tmp_path, monkeypatch):
+    import soundfile as sf
+
+    from saidkeep import ui_voz
+    from saidkeep.config import Config
+    from saidkeep.voz import engines
+
+    monkeypatch.setattr(engines, "installed", lambda e: True)
+    monkeypatch.setattr(ui_voz, "_microphones", lambda: ([{"index": 1, "name": "Mic", "defaultSampleRate": 48000.0, "maxInputChannels": 1}], None))
+    closed = []
+    monkeypatch.setattr(engines, "close_active", lambda: closed.append(1))
+    m = tmp_path / "m.wav"
+    sf.write(str(m), np.zeros(24000, dtype="float32"), 24000)
+    store = ProfileStore(tmp_path / "p")
+    store.create("Eu", m, True)
+    page = ui_voz.VozPage(Config(), store, tmp_path / "out")
+    page.enter()
+    page.studio.btn_record.click()
+    rec = page.currentWidget()
+    assert isinstance(rec, ui_voz.VozDialog) and not rec.isWindow()   # na própria aba, sem outra janela
+    rec._factory = FakeMic
+    rec.toggle()
+    page.leave()                                                      # trocar de aba solta o microfone e libera a placa
+    assert rec.rec is None and closed
+    rec.reject()
+    assert page.currentWidget() is page.studio and page.count() == 1
+    page.studio.btn_batch.click()
+    assert page.count() == 2 and not page.currentWidget().isWindow()
+    page.currentWidget().reject()
+    assert page.currentWidget() is page.studio
+
+
+def test_main_window_tabs(app, monkeypatch):
+    from saidkeep import ui
+    from saidkeep.config import Config
+
+    w = ui.Window()
+    assert [w.tabs.tabText(i) for i in range(2)] == ["Transcrição", "Voz Avatar"] and w.voz is None
+    w.tabs.setCurrentIndex(1)
+    assert w.pages.currentWidget() is w.voz_scroll and w.voz.active and Config.load().start_tab == "voz"
+    assert ui.Window().tabs.currentIndex() == 1                       # abre na última aba usada
+    w.tabs.setCurrentIndex(0)
+    w._lock_voz(True)
+    assert not w.tabs.isTabEnabled(1) and not w.voz.active
+    w._lock_voz(False)
+    assert w.tabs.isTabEnabled(1)
+    w.close()
+
+
+def test_batch_dialog_generates_filters_and_redoes(app, tmp_path, monkeypatch):
+    import soundfile as sf
+
+    from saidkeep.ui_voz_lote import BatchDialog
+    from saidkeep.voz import batch
+
+    m = tmp_path / "m.wav"
+    sf.write(str(m), np.zeros(24000, dtype="float32"), 24000)
+    store = ProfileStore(tmp_path / "p")
+    voice = store.create("Eu", m, True).id
+    lst = tmp_path / "l.json"
+    lst.write_text(json.dumps({"nome": "jogo", "falas": [{"arquivo": "oi", "texto": "Oi!"}, {"arquivo": "vai", "texto": "Vai!"}]}))
+    monkeypatch.setattr(batch, "suspicious", lambda text, s: text == "Vai!")
+    d = BatchDialog(None, store, voice, "teste", tmp_path / "lotes")
+    assert not d.btn_run.isEnabled()
+    d.open_list(lst)
+    assert d.btn_run.text() == "Gerar 2 falas"
+    d.btn_run.click()
+    _wait(app, lambda: not d.busy())
+    assert not d.job.pending() and "2 de 2" in d.status.text() and d.btn_zip.isEnabled()
+    d.only_check.setChecked(True)
+    assert d.table.isRowHidden(0) and not d.table.isRowHidden(1)
+    d.table.selectRow(1)
+    assert d.btn_play.isEnabled() and [i.file for i in d.selected()] == ["vai"]
+    d.btn_redo.click()
+    _wait(app, lambda: not d.busy())
+    d.reject()

@@ -281,6 +281,16 @@ def cmd_voz(args):
             out.write_bytes(enc.data)
             out.with_suffix(".json").write_text(__import__("json").dumps(meta, ensure_ascii=False, indent=1), encoding="utf-8")
             print(f"{out} ({meta['duration_s']} s, {meta['sample_rate']} Hz) + {out.with_suffix('.json').name}")
+        elif args.acao == "lote":
+            from .config import Config
+            from .voz.batch import BatchJob, load_list
+            batch = load_list(Path(args.lista))
+            job = BatchJob(batch, store, args.voz, args.motor or Config.load().voice_engine, Path(args.saida or batch.name))
+            failed = job.run(job.pending(), lambda it, info, err: print(
+                f"{it.file}: " + (f"ERRO {err}" if err else f"{info['segundos']} s" + (" (conferir)" if info["conferir"] else "")),
+                flush=True))
+            print(f"{len(batch.items) - len(job.pending())} de {len(batch.items)} falas prontas em {job.out}")
+            return 1 if failed else 0
         elif args.acao == "motores":
             from .config import Config
             from .voz.engines import ENGINES, installed
@@ -363,7 +373,7 @@ def main():
     idf.add_argument("--people", type=int, default=0, help="nº de pessoas na call (0 = automático)")
     idf.set_defaults(fn=cmd_identify)
     vz = sub.add_parser("voz", help="Voz Avatar: sua voz para qualquer app")
-    vz.add_argument("acao", choices=["criar", "listar", "falar", "servir", "motores", "instalar"])
+    vz.add_argument("acao", choices=["criar", "listar", "falar", "servir", "motores", "instalar", "lote"])
     vz.add_argument("texto", nargs="?", default="", help="(falar) o texto")
     vz.add_argument("--nome", default="", help="(criar) nome da voz")
     vz.add_argument("--molde", default="", help="(criar) wav com a sua voz")
@@ -375,6 +385,7 @@ def main():
     vz.add_argument("--motor", default=None, help="qwen3 | chatterbox | teste (um tom); padrão: o escolhido no app; "
                                                   "em instalar, sem --motor instala os dois")
     vz.add_argument("-o", "--saida", default="")
+    vz.add_argument("--lista", default="", help="(lote) lista de falas .json; -o é a pasta de saída")
     vz.add_argument("--porta", type=int, default=0)
     vz.set_defaults(fn=cmd_voz)
     mi = sub.add_parser("mcp-install", help="registra o servidor no Claude Desktop (feche o Claude antes)")

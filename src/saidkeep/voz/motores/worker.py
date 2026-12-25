@@ -32,7 +32,9 @@ class Qwen3:
         import torch
         from qwen_tts import Qwen3TTSModel
         self.model = Qwen3TTSModel.from_pretrained(fetch("qwen3")[0], device_map="cuda:0" if device == "cuda" else "cpu",
-                                                   dtype=torch.bfloat16, attn_implementation="sdpa")
+                                                   # sem placa, bfloat16 é emulado e fica dezenas de vezes mais lento
+                                                   dtype=torch.bfloat16 if device == "cuda" else torch.float32,
+                                                   attn_implementation="sdpa")
         self._ref, self._prompt = None, None
 
     def speak(self, text, ref_audio, ref_text, language):

@@ -18,7 +18,7 @@ from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
 from PySide6.QtGui import QColor, QDesktopServices, QFontMetrics, QIcon, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDialog, QFormLayout, QFrame, QGridLayout,
                                QHBoxLayout, QInputDialog, QLabel, QLineEdit, QListWidget, QListWidgetItem,
-                               QMessageBox, QPushButton, QScrollArea, QSizePolicy, QSlider, QSplitter, QTabWidget,
+                               QMessageBox, QPushButton, QScrollArea, QSizePolicy, QSlider, QSplitter, QStackedWidget, QTabBar, QTabWidget,
                                QProgressDialog, QTextBrowser, QTextEdit, QVBoxLayout, QWidget)
 
 from .config import MODELS, Config, supports_effort
@@ -1204,7 +1204,7 @@ class Window(QWidget):
         self.setObjectName("root")
         self.setWindowTitle("SaidKeep")
         self.setWindowIcon(app_icon())
-        self.resize(1120, 700)
+        self.resize(1120, 750)
         self.setMinimumSize(460, 380)
         self.cfg = Config.load()
         self.session = None
@@ -1315,7 +1315,6 @@ class Window(QWidget):
         self.btn_float.setCheckable(True)
         self.btn_float.setChecked(self.cfg.floating)
         self.btn_float.toggled.connect(self.toggle_float)
-        self.btn_voz = icon("🎙", "Voz Avatar: gravar a sua voz e gerar falas com ela", self.open_voz)
         for w in (self.btn_folder, self.btn_copy, self.btn_claude, self.btn_claude_app, self.btn_speakers, self.btn_names,
                   self.btn_reprocess):
             w.setEnabled(False)
@@ -1378,14 +1377,13 @@ class Window(QWidget):
         folder_box = tool_box(self.btn_folder)
         copy_box = tool_box(self.btn_copy)
         chat_box = tool_box(self.btn_chat)
-        voz_box = tool_box(self.btn_voz)
         box2 = QFrame(objectName="toolbox2")  # balão + tema, destacados num box separado
         bl2 = QHBoxLayout(box2)
         bl2.setContentsMargins(6, 4, 6, 4)
         bl2.setSpacing(2)
         bl2.addWidget(self.btn_float)
         bl2.addWidget(self.btn_theme)
-        bar = FlowBar([[recbox, sessbox], [claudebox, people_box, reprocess_box, folder_box, copy_box, chat_box, voz_box, box2]])  # linha 1: gravar; linha 2: Claude primeiro
+        bar = FlowBar([[recbox, sessbox], [claudebox, people_box, reprocess_box, folder_box, copy_box, chat_box, box2]])  # linha 1: gravar; linha 2: Claude primeiro
 
         # player de áudio: play/pause, ±10 s, barra de posição
         self._stop_at = None  # ms; ao tocar só uma parte, pausa aqui
@@ -1500,12 +1498,32 @@ class Window(QWidget):
         split.setCollapsible(2, True)
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
-        lay.addWidget(split, 1)
+        self.tabs = QTabBar()  # um modo por aba: cada um ocupa a janela inteira
+        self.tabs.setDrawBase(False)
+        self.tabs.setCursor(Qt.PointingHandCursor)
+        self.tabs.addTab("Transcrição")
+        self.tabs.addTab("Voz Avatar")
+        tabrow = QHBoxLayout()
+        tabrow.setContentsMargins(12, 8, 12, 8)
+        tabrow.addWidget(self.tabs)
+        tabrow.addStretch()
+        self.voz = None  # a aba da voz só é montada quando aberta
+        self.voz_scroll = QScrollArea()  # a tela da voz é mais larga que a janela mínima
+        self.voz_scroll.setWidgetResizable(True)
+        self.voz_scroll.setFrameShape(QFrame.NoFrame)
+        self.pages = QStackedWidget()
+        self.pages.addWidget(split)
+        self.pages.addWidget(self.voz_scroll)
+        self.tabs.currentChanged.connect(self.show_tab)
+        lay.addLayout(tabrow)
+        lay.addWidget(self.pages, 1)
         lay.addWidget(foot)  # rodapé separado, na largura toda da janela
 
         self.apply_theme()
         self.refresh_list()
         self.update_target()
+        if self.cfg.start_tab == "voz":
+            self.tabs.setCurrentIndex(1)
 
     # ---- tema ----
     def apply_theme(self):
@@ -1526,12 +1544,26 @@ class Window(QWidget):
         self.cfg.language = self.lang.currentData()
         self.cfg.save()
 
-    def open_voz(self):
-        if self.session is not None:
-            QMessageBox.information(self, "Voz Avatar", "Pare a gravação da reunião antes de gravar a sua voz.")
-            return
-        from .ui_voz import VozStudio
-        VozStudio(self, self.cfg).exec()
+    def show_tab(self, i: int):
+        if i == 1:
+            self.stop_player()
+            if self.voz is None:
+                from .ui_voz import VozPage
+                self.voz = VozPage(self.cfg)
+                self.voz_scroll.setWidget(self.voz)
+            self.voz.enter()
+        elif self.voz is not None:
+            self.voz.leave()
+        self.pages.setCurrentIndex(i)
+        self.cfg.start_tab = "voz" if i == 1 else "transcricao"
+        self.cfg.save()
+
+    def _lock_voz(self, on: bool):
+        """Durante a gravação de uma reunião a voz não gera nada: a placa de vídeo e o microfone são da reunião."""
+        if on and self.voz is not None:
+            self.voz.stop_work()
+        self.tabs.setTabEnabled(1, not on)
+        self.tabs.setTabToolTip(1, "Pare a gravação da reunião para usar" if on else "")
 
     def toggle_theme(self):
         self.cfg.theme = "claro" if self.cfg.theme == "escuro" else "escuro"
@@ -2507,6 +2539,7 @@ class Window(QWidget):
     # ---- gravação ----
     def toggle(self):
         if self.session is None:
+            self._lock_voz(True)
             self.stop_player()
             resume = self.folder  # reunião selecionada → continua nela; nenhuma → cria nova
             if resume is None:
@@ -2537,6 +2570,7 @@ class Window(QWidget):
     def on_started(self):
         self.rec.setEnabled(True)
         if not self.session:
+            self._lock_voz(False)
             self.btn_new.setEnabled(True)
             self.lang.setEnabled(True)
             return
@@ -2608,6 +2642,7 @@ class Window(QWidget):
         self.b.finished.emit(s.stop())
 
     def on_finished(self, folder: Path):
+        self._lock_voz(False)
         self.tick.stop()
         self.pulse.stop()
         self.rec.setProperty("beat", False)

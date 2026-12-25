@@ -1,4 +1,4 @@
-"""Janelas do Voz Avatar: `VozStudio` (escolher o motor, gerar e comparar falas) e `VozDialog` (gravar o molde da voz)."""
+"""Aba Voz Avatar: `VozPage` troca, no mesmo lugar, entre `VozStudio` (motor e falas), `VozDialog` (gravar a voz) e o lote."""
 from __future__ import annotations
 
 import json
@@ -11,7 +11,7 @@ from PySide6.QtCore import QObject, Qt, QTimer, QUrl, Signal
 from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
 from PySide6.QtWidgets import (QButtonGroup, QCheckBox, QComboBox, QDialog, QFileDialog, QFormLayout, QFrame, QGridLayout,
                                QHBoxLayout, QLabel, QLineEdit, QListWidget, QMessageBox, QProgressBar, QPushButton,
-                               QRadioButton, QTextEdit, QVBoxLayout)
+                               QRadioButton, QStackedWidget, QTextEdit, QVBoxLayout, QWidget)
 
 from .voz import engines
 from .voz.profiles import ProfileStore
@@ -92,7 +92,6 @@ class VozDialog(QDialog):
         reading.addWidget(self.takes)
         self.text = QLabel("")
         self.text.setWordWrap(True)
-        self.text.setMinimumHeight(290)  # cabe o trecho mais longo (História) sem cortar
         self.text.setAlignment(Qt.AlignTop | Qt.AlignLeft)
         self.text.setStyleSheet("font-size: 17px;")
         reading.addWidget(self.text, 1)
@@ -119,13 +118,15 @@ class VozDialog(QDialog):
         lay.addLayout(row)
 
         self.name = QLineEdit(placeholderText="Nome da voz (ex.: Minha voz)")
-        lay.addWidget(self.name)
         self.consent = QCheckBox("Confirmo que esta voz é minha")
-        lay.addWidget(self.consent)
+        who = QHBoxLayout()
+        who.addWidget(self.name, 1)
+        who.addWidget(self.consent)
+        lay.addLayout(who)
         end = QHBoxLayout()
         self.btn_save = QPushButton("Salvar voz", objectName="flat")
         self.btn_save.clicked.connect(self.save)
-        close = QPushButton("Fechar", objectName="ghost")
+        close = QPushButton("← Voltar", objectName="ghost")
         close.clicked.connect(self.reject)
         end.addStretch()
         end.addWidget(close)
@@ -173,6 +174,15 @@ class VozDialog(QDialog):
         for w in (self.takes, self.mic, self.quality, self.btn_next):
             w.setEnabled(not on)
         self.btn_save.setEnabled(not on and any(done) and self.consent.isChecked() and bool(self.name.text().strip()))
+
+    def resizeEvent(self, e) -> None:
+        """Reserva a altura do trecho mais longo na largura atual: nada é cortado e a tela não pula ao trocar de trecho."""
+        super().resizeEvent(e)
+        self.text.ensurePolished()
+        width = max(self.width() - 190 - 70, 200)
+        fm = self.text.fontMetrics()
+        need = max(fm.boundingRect(0, 0, width, 9999, Qt.TextWordWrap, t).height() for _, t in ROTEIRO)
+        self.text.setMinimumHeight(max(need + 24, 200))
 
     def _tick(self) -> None:
         if self.rec is not None:
@@ -238,32 +248,85 @@ class _Signals(QObject):
     finished = Signal(str)      # "" = certo; senão, o erro
 
 
-class VozStudio(QDialog):
+class VozPage(QStackedWidget):
+    """O conteúdo da aba. Gravar a voz e gerar em lote abrem aqui dentro, no lugar do estúdio, e voltam para ele."""
+
+    def __init__(self, cfg=None, store: ProfileStore | None = None, out_dir: Path | None = None):
+        super().__init__()
+        self.active = False  # a aba está na frente?
+        self.studio = VozStudio(self, cfg, store, out_dir)
+        self.addWidget(self.studio)
+
+    def minimumSizeHint(self):  # só a tela da frente conta: a maior delas não pode criar rolagem nas outras
+        return self.currentWidget().minimumSizeHint()
+
+    def open(self, d: QDialog, closed) -> None:
+        d.setModal(False)
+        d.setWindowFlags(Qt.Widget)
+        d.setStyleSheet("")  # herda o tema da janela, inclusive quando ele muda
+        self.addWidget(d)
+        self.setCurrentWidget(d)
+
+        def back(_r):
+            self.setCurrentWidget(self.studio)
+            self.removeWidget(d)
+            d.deleteLater()
+            closed(d)
+        d.finished.connect(back)
+
+    def enter(self) -> None:
+        self.active = True
+        self.studio.refresh()
+
+    def leave(self) -> None:
+        """Outra aba na frente: solta microfone e som. Um trabalho em andamento continua; sem ele, libera a placa de vídeo."""
+        self.active = False
+        for i in range(self.count()):
+            w = self.widget(i)
+            if isinstance(w, VozDialog) and w.rec is not None:
+                w.toggle()  # encerra e guarda o trecho
+            w.player.stop()
+        self.free_gpu()
+
+    def busy(self) -> bool:
+        return any(w.busy() for i in range(self.count()) if hasattr(w := self.widget(i), "busy"))
+
+    def free_gpu(self) -> None:
+        if not self.active and not self.busy():
+            engines.close_active()
+
+    def stop_work(self) -> None:
+        """A gravação de reunião tem prioridade na placa de vídeo: para o que a voz estiver gerando."""
+        for i in range(self.count()):
+            w = self.widget(i)
+            if hasattr(w, "busy") and w.busy():
+                w.cancel()
+        self.leave()
+
+
+class VozStudio(QWidget):
     """Escolhe o motor, instala, escreve um texto e gera a fala; ou gera com os dois para comparar."""
 
     def __init__(self, parent=None, cfg=None, store: ProfileStore | None = None, out_dir: Path | None = None):
         super().__init__(parent)
         from .config import Config
+        self.page = parent if isinstance(parent, VozPage) else None
         self.cfg, self.store = cfg or Config.load(), store or ProfileStore()
         if out_dir is None:
             from .runtime import data_dir
             out_dir = data_dir() / "voz" / "falas"
         self.out_dir = Path(out_dir)
         self._thread: threading.Thread | None = None
-        self._cancel, self._closing = threading.Event(), False
+        self._cancel = threading.Event()
         self.results: dict[str, Path] = {}
         self.sig = _Signals()
         self.sig.status.connect(lambda m: self.status.setText(m))
         self.sig.spoke.connect(self._on_spoke)
         self.sig.finished.connect(self._on_finished)
 
-        self.setWindowTitle("Voz Avatar")
-        self.setModal(True)
-        self.setStyleSheet(parent.styleSheet() if parent else "")
         lay = QVBoxLayout(self)
         lay.setContentsMargins(20, 18, 20, 16)
         lay.setSpacing(12)
-        lay.addWidget(QLabel("Voz Avatar", objectName="brand"))
         row = QHBoxLayout()
         row.addWidget(QLabel("Voz"))
         self.voice = QComboBox()
@@ -315,7 +378,7 @@ class VozStudio(QDialog):
         self.text = QTextEdit()
         self.text.setAcceptRichText(False)
         self.text.setPlainText(SAMPLE_TEXT)
-        self.text.setMinimumHeight(90)
+        self.text.setMinimumHeight(64)
         self.text.textChanged.connect(self.refresh)
         lay.addWidget(self.text)
         self.status = QLabel("", objectName="note")
@@ -328,11 +391,11 @@ class VozStudio(QDialog):
         self.btn_compare.clicked.connect(lambda: self.speak(list(engines.ENGINES)))
         self.btn_speak = QPushButton("Gerar fala", objectName="flat")
         self.btn_speak.clicked.connect(lambda: self.speak([self.engine()]))
-        close = QPushButton("Fechar", objectName="ghost")
-        close.clicked.connect(self.reject)
-        end.addWidget(close)
+        self.btn_batch = QPushButton("Gerar em lote…", objectName="ghost")
+        self.btn_batch.setToolTip("Muitas falas de uma vez, a partir de uma lista feita por outro app")
+        self.btn_batch.clicked.connect(self.batch)
         end.addStretch()
-        for b in (self.btn_cancel, self.btn_compare, self.btn_speak):
+        for b in (self.btn_cancel, self.btn_batch, self.btn_compare, self.btn_speak):
             end.addWidget(b)
         lay.addLayout(end)
         self.setMinimumWidth(680)
@@ -376,6 +439,7 @@ class VozStudio(QDialog):
         self.btn_both.setEnabled(not busy)
         self.btn_speak.setEnabled(ready and ok[self.engine()])
         self.btn_compare.setEnabled(ready and all(ok.values()))
+        self.btn_batch.setEnabled(not busy and self.voice.count() > 0 and ok[self.engine()])
         self.btn_cancel.setVisible(busy)
         for w in (self.voice, self.btn_record, self.text):
             w.setEnabled(not busy)
@@ -388,9 +452,14 @@ class VozStudio(QDialog):
 
     # ---- ações ----
     def record(self) -> None:
-        d = VozDialog(self, self.cfg.mic_device, self.store)
-        if d.exec():
-            self.load_voices(d.saved_id)
+        self._release_player()
+        self.page.open(VozDialog(self.page, self.cfg.mic_device, self.store),
+                       lambda d: d.saved_id and self.load_voices(d.saved_id))
+
+    def batch(self) -> None:
+        from .ui_voz_lote import BatchDialog
+        self._release_player()
+        self.page.open(BatchDialog(self.page, self.store, self.voice.currentData(), self.engine()), lambda d: self.page.free_gpu())
 
     def _start(self, job) -> None:
         self._cancel.clear()
@@ -455,9 +524,11 @@ class VozStudio(QDialog):
         self._thread = None
         if error:
             self.status.setText(error)
+        if self._cancel.is_set():
+            engines.close_active()  # cancelado enquanto o motor abria: ele pode ter ficado carregado
         self.refresh()
-        if self._closing:
-            self.reject()
+        if self.page:
+            self.page.free_gpu()
 
     def _release_player(self) -> None:
         self.player.stop()
@@ -477,12 +548,3 @@ class VozStudio(QDialog):
                 shutil.copyfile(src.with_suffix(".json"), Path(name).with_suffix(".json"))
             except OSError as e:
                 QMessageBox.warning(self, "Voz Avatar", f"Não consegui salvar: {e}")
-
-    def done(self, r: int) -> None:
-        if self.busy():  # fecha assim que a tarefa parar
-            self._closing = True
-            self.cancel()
-            return
-        self._release_player()
-        engines.close_active()  # libera a placa de vídeo para a transcrição
-        super().done(r)
