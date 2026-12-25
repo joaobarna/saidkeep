@@ -7,6 +7,7 @@ uv run pyinstaller --noconfirm --clean --windowed --name SaidKeep `
   --paths src `
   --add-data "src\saidkeep\assets;saidkeep\assets" `
   --add-data "src\saidkeep\data;saidkeep\data" `
+  --add-data "src\saidkeep\voz\motores;saidkeep\voz\motores" `
   --collect-data faster_whisper `
   --collect-all sherpa_onnx `
   --collect-all ctranslate2 `

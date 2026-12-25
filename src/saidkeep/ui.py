@@ -1315,6 +1315,7 @@ class Window(QWidget):
         self.btn_float.setCheckable(True)
         self.btn_float.setChecked(self.cfg.floating)
         self.btn_float.toggled.connect(self.toggle_float)
+        self.btn_voz = icon("🎙", "Voz Avatar: gravar a sua voz e gerar falas com ela", self.open_voz)
         for w in (self.btn_folder, self.btn_copy, self.btn_claude, self.btn_claude_app, self.btn_speakers, self.btn_names,
                   self.btn_reprocess):
             w.setEnabled(False)
@@ -1377,13 +1378,14 @@ class Window(QWidget):
         folder_box = tool_box(self.btn_folder)
         copy_box = tool_box(self.btn_copy)
         chat_box = tool_box(self.btn_chat)
+        voz_box = tool_box(self.btn_voz)
         box2 = QFrame(objectName="toolbox2")  # balão + tema, destacados num box separado
         bl2 = QHBoxLayout(box2)
         bl2.setContentsMargins(6, 4, 6, 4)
         bl2.setSpacing(2)
         bl2.addWidget(self.btn_float)
         bl2.addWidget(self.btn_theme)
-        bar = FlowBar([[recbox, sessbox], [claudebox, people_box, reprocess_box, folder_box, copy_box, chat_box, box2]])  # linha 1: gravar; linha 2: Claude primeiro
+        bar = FlowBar([[recbox, sessbox], [claudebox, people_box, reprocess_box, folder_box, copy_box, chat_box, voz_box, box2]])  # linha 1: gravar; linha 2: Claude primeiro
 
         # player de áudio: play/pause, ±10 s, barra de posição
         self._stop_at = None  # ms; ao tocar só uma parte, pausa aqui
@@ -1523,6 +1525,13 @@ class Window(QWidget):
     def on_lang(self, _i: int):
         self.cfg.language = self.lang.currentData()
         self.cfg.save()
+
+    def open_voz(self):
+        if self.session is not None:
+            QMessageBox.information(self, "Voz Avatar", "Pare a gravação da reunião antes de gravar a sua voz.")
+            return
+        from .ui_voz import VozStudio
+        VozStudio(self, self.cfg).exec()
 
     def toggle_theme(self):
         self.cfg.theme = "claro" if self.cfg.theme == "escuro" else "escuro"

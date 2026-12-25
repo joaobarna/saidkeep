@@ -259,6 +259,54 @@ def cmd_identify(args):
     return 0
 
 
+def cmd_voz(args):
+    """Voz Avatar: criar perfil, listar vozes, falar um texto e servir a API local para outros apps."""
+    from pathlib import Path
+
+    from .runtime import data_dir
+    from .voz.profiles import ProfileStore
+    from .voz.synth import render
+
+    store = ProfileStore()
+    try:
+        if args.acao == "criar":
+            p = store.create(args.nome, Path(args.molde), consent=args.confirmo_que_a_voz_e_minha)
+            print(f"Voz criada: {p.id}")
+        elif args.acao == "listar":
+            for p in store.list():
+                print(f"{p.id} | {p.name} | {p.language}")
+        elif args.acao == "falar":
+            enc, meta = render(store, args.voz, args.texto, args.motor, args.idioma, args.formato, args.taxa)
+            out = Path(args.saida or f"fala.{enc.ext}")
+            out.write_bytes(enc.data)
+            out.with_suffix(".json").write_text(__import__("json").dumps(meta, ensure_ascii=False, indent=1), encoding="utf-8")
+            print(f"{out} ({meta['duration_s']} s, {meta['sample_rate']} Hz) + {out.with_suffix('.json').name}")
+        elif args.acao == "motores":
+            from .config import Config
+            from .voz.engines import ENGINES, installed
+            for e in ENGINES.values():
+                marks = [m for m, on in (("recomendado", e.recommended), ("em uso", Config.load().voice_engine == e.id)) if on]
+                print(f"{e.id} | {e.label} | {'instalado' if installed(e.id) else 'não instalado'}"
+                      + (f" | {', '.join(marks)}" if marks else ""))
+        elif args.acao == "instalar":
+            from .voz.engines import ENGINES, install
+            for eid in ([args.motor] if args.motor else ENGINES):
+                install(eid, lambda m: print("* " + m, flush=True))
+        elif args.acao == "servir":
+            from .voz.server import PORT, load_token, make_server
+            token_file = data_dir() / "voz" / "token.txt"
+            srv = make_server(store, load_token(token_file), args.motor, port=args.porta or PORT)
+            print(f"Voz Avatar em http://127.0.0.1:{srv.server_port}  | token em {token_file}\nCtrl+C para parar.")
+            try:
+                srv.serve_forever()
+            except KeyboardInterrupt:
+                pass
+    except (ValueError, KeyError) as e:
+        print(f"Erro: {e}")
+        return 1
+    return 0
+
+
 def cmd_skill(_):
     """Gera a skill do Claude 'jb-transcricao' (SKILL.md + painel.html + .zip) na pasta skills/ do projeto."""
     from pathlib import Path
@@ -314,6 +362,21 @@ def main():
     idf.add_argument("folder")
     idf.add_argument("--people", type=int, default=0, help="nº de pessoas na call (0 = automático)")
     idf.set_defaults(fn=cmd_identify)
+    vz = sub.add_parser("voz", help="Voz Avatar: sua voz para qualquer app")
+    vz.add_argument("acao", choices=["criar", "listar", "falar", "servir", "motores", "instalar"])
+    vz.add_argument("texto", nargs="?", default="", help="(falar) o texto")
+    vz.add_argument("--nome", default="", help="(criar) nome da voz")
+    vz.add_argument("--molde", default="", help="(criar) wav com a sua voz")
+    vz.add_argument("--confirmo-que-a-voz-e-minha", action="store_true", help="(criar) obrigatório")
+    vz.add_argument("--voz", default="", help="(falar) id da voz")
+    vz.add_argument("--formato", default="wav", help="wav | wav24 | wavf32 | flac | ogg")
+    vz.add_argument("--taxa", type=int, default=48000, help="16000 a 48000 Hz (48000 = vídeo)")
+    vz.add_argument("--idioma", default=None)
+    vz.add_argument("--motor", default=None, help="qwen3 | chatterbox | teste (um tom); padrão: o escolhido no app; "
+                                                  "em instalar, sem --motor instala os dois")
+    vz.add_argument("-o", "--saida", default="")
+    vz.add_argument("--porta", type=int, default=0)
+    vz.set_defaults(fn=cmd_voz)
     mi = sub.add_parser("mcp-install", help="registra o servidor no Claude Desktop (feche o Claude antes)")
     mi.add_argument("--force", action="store_true", help="grava mesmo com o Claude aberto (a alteração pode se perder)")
     mi.add_argument("--config", help="caminho do claude_desktop_config.json (padrão: detectado)")
