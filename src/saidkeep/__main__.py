@@ -274,9 +274,9 @@ def cmd_voz(args):
             print(f"Voz criada: {p.id}")
         elif args.acao == "listar":
             for p in store.list():
-                print(f"{p.id} | {p.name} | {p.language}")
+                print(f"{p.id} | {p.name} | {p.language} | {', '.join(store.styles(p.id))}")
         elif args.acao == "falar":
-            enc, meta = render(store, args.voz, args.texto, args.motor, args.idioma, args.formato, args.taxa)
+            enc, meta = render(store, args.voz, args.texto, args.motor, args.idioma, args.formato, args.taxa, args.jeito)
             out = Path(args.saida or f"fala.{enc.ext}")
             out.write_bytes(enc.data)
             out.with_suffix(".json").write_text(__import__("json").dumps(meta, ensure_ascii=False, indent=1), encoding="utf-8")
@@ -285,7 +285,7 @@ def cmd_voz(args):
             from .config import Config
             from .voz.batch import BatchJob, load_list
             batch = load_list(Path(args.lista))
-            job = BatchJob(batch, store, args.voz, args.motor or Config.load().voice_engine, Path(args.saida or batch.name))
+            job = BatchJob(batch, store, args.voz, args.motor or Config.load().voice_engine, Path(args.saida or batch.name), args.jeito)
             failed = job.run(job.pending(), lambda it, info, err: print(
                 f"{it.file}: " + (f"ERRO {err}" if err else f"{info['segundos']} s" + (" (conferir)" if info["conferir"] else "")),
                 flush=True))
@@ -379,6 +379,7 @@ def main():
     vz.add_argument("--molde", default="", help="(criar) wav com a sua voz")
     vz.add_argument("--confirmo-que-a-voz-e-minha", action="store_true", help="(criar) obrigatório")
     vz.add_argument("--voz", default="", help="(falar) id da voz")
+    vz.add_argument("--jeito", default="", help="(falar, lote) trecho imitado: Normal, Animado, História… (veja em listar)")
     vz.add_argument("--formato", default="wav", help="wav | wav24 | wavf32 | flac | ogg")
     vz.add_argument("--taxa", type=int, default=48000, help="16000 a 48000 Hz (48000 = vídeo)")
     vz.add_argument("--idioma", default=None)

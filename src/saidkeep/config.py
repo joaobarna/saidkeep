@@ -104,6 +104,7 @@ class Config:
     cuda_offer: str = "ask"  # app instalado com placa NVIDIA: "ask" pergunta se baixa a aceleração por GPU; "never" não pergunta mais
     chat_effort: str = "medium"  # esforço do Claude no chat: low | medium | high | xhigh | max (mais esforço = mais lento e caro)
     start_tab: str = "transcricao"  # aba em que o app abre: a última usada (transcricao | voz)
+    voice_style: str = ""  # jeito de falar (trecho do roteiro que o motor imita); vazio = o primeiro gravado
     voice_engine: str = "qwen3"  # motor do Voz Avatar: qwen3 (recomendado) | chatterbox
     silence_ms: int = 600
     max_segment_s: float = 15.0

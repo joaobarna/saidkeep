@@ -100,10 +100,20 @@ def test_studio_install_choose_compare_and_close(app, tmp_path, monkeypatch):
     assert have == set(engines.ENGINES) and not d.btn_compare.isEnabled()   # ainda não há voz gravada
     m = tmp_path / "m.wav"
     sf.write(str(m), np.zeros(24000, dtype="float32"), 24000)
-    d.load_voices(store.create("Eu", m, True).id)
+    vid = store.create("Eu", m, True).id
+    (store.root / vid / "tomadas").mkdir()
+    for n in ("01.wav", "03.wav"):
+        (store.root / vid / "tomadas" / n).write_bytes(b"x")
+    (store.root / vid / "tomadas" / "roteiro.json").write_text(json.dumps(
+        [{"file": "01.wav", "style": "Normal", "text": "n"}, {"file": "03.wav", "style": "Animado", "text": "a"}]))
+    d.load_voices(vid)
+    assert d.style_box.currentData() == "Normal"
+    d.style_box.setCurrentIndex(1)
+    assert Config.load().voice_style == "Animado"
     d.btn_compare.click()
     _wait(app, lambda: not d.busy())
     assert set(d.results) == set(engines.ENGINES) and all(p.exists() for p in d.results.values()), d.status.text()
+    assert json.loads(d.results["qwen3"].with_suffix(".json").read_text(encoding="utf-8"))["style"] == "Animado"
     d.radio["chatterbox"].setChecked(True)
     assert Config.load().voice_engine == "chatterbox"   # a escolha vale também fora da tela
 

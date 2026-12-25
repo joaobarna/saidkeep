@@ -72,17 +72,18 @@ def speak(engine: Engine, profile: Profile, ref: Reference, text: str, language:
 
 
 def render(store: ProfileStore, voice: str, text: str, engine_name: str | None = None, language: str | None = None,
-           fmt: str = DEFAULT_FORMAT, sample_rate: int = DEFAULT_RATE) -> tuple[Encoded, dict]:
+           fmt: str = DEFAULT_FORMAT, sample_rate: int = DEFAULT_RATE, style: str = "") -> tuple[Encoded, dict]:
     """Ponto único usado pela API, pela linha de comando e por outros apps Python. Retorna (áudio codificado, metadados)."""
     profile = store.get(voice)
     if fmt not in FORMATS or sample_rate not in SAMPLE_RATES:  # confere antes: falar demora
         encode(np.zeros(1, dtype="float32"), sample_rate, fmt, sample_rate)
+    ref = store.reference(voice, style)
     if engine_name is None:
         from ..config import Config
         engine_name = Config.load().voice_engine
-    res = speak(get_engine(engine_name), profile, store.reference(voice), text, language)
+    res = speak(get_engine(engine_name), profile, ref, text, language)
     enc = encode(res.audio, res.sample_rate, fmt, sample_rate)
-    meta = {"version": 1, "voice": profile.id, "engine": engine_name, "language": language or profile.language,
+    meta = {"version": 1, "voice": profile.id, "engine": engine_name, "style": style, "language": language or profile.language,
             "text": text, "format": fmt, "sample_rate": enc.sample_rate, "duration_s": round(enc.duration_s, 3),
             "segments": res.segments}
     return enc, meta

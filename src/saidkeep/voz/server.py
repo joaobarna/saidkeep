@@ -1,7 +1,7 @@
 """API local do Voz Avatar: outros apps pedem a fala por HTTP. Só 127.0.0.1 e com token (qualquer programa do PC alcançaria a porta).
 
-GET  /v1/voices                      -> lista as vozes
-POST /v1/speak   {voice,text,engine?,format?,sample_rate?,language?}            -> o áudio (cabeçalhos X-Voz-Duration e X-Voz-Segments)
+GET  /v1/voices                      -> lista as vozes, com os jeitos de falar (styles)
+POST /v1/speak   {voice,text,style?,engine?,format?,sample_rate?,language?}            -> o áudio (cabeçalhos X-Voz-Duration e X-Voz-Segments)
 POST /v1/render  {…, out_dir}                                           -> grava <nome>.<ext> + <nome>.json e devolve o caminho
 Cabeçalho obrigatório: Authorization: Bearer <token>   (o token fica em <dados>/voz/token.txt)
 """
@@ -59,7 +59,7 @@ def make_server(store: ProfileStore, token: str, engine: str | None = None, host
             if not self._authorized():
                 return
             if self.path == "/v1/voices":
-                self._json(200, [{"id": p.id, "name": p.name, "language": p.language} for p in store.list()])
+                self._json(200, [{"id": p.id, "name": p.name, "language": p.language, "styles": store.styles(p.id)} for p in store.list()])
             else:
                 self._json(404, {"error": "não existe"})
 
@@ -74,7 +74,7 @@ def make_server(store: ProfileStore, token: str, engine: str | None = None, host
                 with _gpu:
                     enc, meta = render(store, str(req.get("voice", "")), str(req.get("text", "")), req.get("engine") or engine,
                                        req.get("language"), req.get("format", DEFAULT_FORMAT),
-                                       int(req.get("sample_rate", DEFAULT_RATE)))
+                                       int(req.get("sample_rate", DEFAULT_RATE)), str(req.get("style") or ""))
                 if self.path == "/v1/speak":
                     self._send(200, enc.data, enc.mime, {"X-Voz-Duration": str(meta["duration_s"]),
                                                           "X-Voz-Segments": json.dumps(meta["segments"])})  # ASCII: cabe em cabeçalho

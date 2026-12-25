@@ -69,17 +69,30 @@ class ProfileStore:
         except (OSError, ValueError, TypeError) as e:
             raise KeyError(voice_id) from e
 
-    def reference(self, voice_id: str) -> Reference:
-        """O primeiro trecho gravado do roteiro (o "Normal", se existir), com o texto lido; sem trechos, o molde inteiro."""
-        takes = self.root / self.get(voice_id).id / "tomadas"
+    def _takes(self, voice_id: str) -> dict[str, Reference]:
+        """Trechos gravados do roteiro: jeito de falar -> áudio e texto lido, na ordem do roteiro."""
+        takes, out = self.root / self.get(voice_id).id / "tomadas", {}
         try:
             for item in json.loads((takes / "roteiro.json").read_text(encoding="utf-8")):
                 audio = takes / Path(item["file"]).name
                 if audio.is_file():
-                    return Reference(audio, item["text"])
-        except (OSError, ValueError, KeyError, TypeError):
+                    out.setdefault(str(item.get("style") or "Normal"), Reference(audio, item["text"]))
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
             pass
-        return Reference(self.molde_path(voice_id))
+        return out
+
+    def styles(self, voice_id: str) -> list[str]:
+        return list(self._takes(voice_id))
+
+    def reference(self, voice_id: str, style: str = "") -> Reference:
+        """O trecho que o motor imita. Sem `style`, o primeiro gravado (o "Normal", se existir); sem trechos, o molde inteiro."""
+        takes = self._takes(voice_id)
+        if style:
+            for name, ref in takes.items():
+                if name.casefold() == style.casefold():
+                    return ref
+            raise ValueError(f"Esta voz não tem o jeito de falar '{style}'. Tem: {', '.join(takes) or 'nenhum'}.")
+        return next(iter(takes.values()), Reference(self.molde_path(voice_id)))
 
     def list(self) -> list[Profile]:
         out = []

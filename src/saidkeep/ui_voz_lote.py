@@ -6,7 +6,7 @@ from pathlib import Path
 
 from PySide6.QtCore import QObject, QUrl, Signal
 from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
-from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QDialog, QFileDialog, QHBoxLayout, QHeaderView, QLabel,
+from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QDialog, QFileDialog, QHBoxLayout, QHeaderView, QLabel,
                                QMessageBox, QProgressBar, QPushButton, QTableWidget, QTableWidgetItem, QVBoxLayout)
 
 from .voz import engines
@@ -19,7 +19,8 @@ class _Signals(QObject):
 
 
 class BatchDialog(QDialog):
-    def __init__(self, parent, store, voice: str, engine: str, out_root: Path | None = None):
+    def __init__(self, parent, store, voice: str, engine: str, out_root: Path | None = None,
+                 style: str = ""):
         super().__init__(parent)
         if out_root is None:
             from .runtime import data_dir
@@ -47,7 +48,13 @@ class BatchDialog(QDialog):
         self.btn_open.clicked.connect(self.choose_list)
         self.only_check = QCheckBox("Mostrar só as que precisam de atenção")
         self.only_check.toggled.connect(self.refresh)
+        from .ui_voz import fill_styles
+        self.style_box = QComboBox()
+        fill_styles(self.style_box, store, voice, style)
         top.addWidget(self.btn_open)
+        top.addSpacing(12)
+        top.addWidget(QLabel("Jeito de falar"))
+        top.addWidget(self.style_box)
         top.addStretch()
         top.addWidget(self.only_check)
         lay.addLayout(top)
@@ -55,7 +62,7 @@ class BatchDialog(QDialog):
         self.table.setHorizontalHeaderLabels(["Fala", "Situação"])
         self.table.verticalHeader().hide()
         self.table.horizontalHeader().setSectionResizeMode(0, QHeaderView.Stretch)
-        self.table.setColumnWidth(1, 190)
+        self.table.setColumnWidth(1, 230)
         self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
         self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
         self.table.itemSelectionChanged.connect(self.refresh)
@@ -124,7 +131,8 @@ class BatchDialog(QDialog):
             return "Erro: " + self.errors[it.file], True
         if info is None:
             return "Falta gerar", False
-        return f"{info['segundos']:.1f} s" + ("  ·  conferir" if info["conferir"] else ""), info["conferir"]
+        how = info.get("jeito") or "Normal"  # as primeiras versões só tinham o Normal e não anotavam
+        return f"{info['segundos']:.1f} s  ·  {how}" + ("  ·  conferir" if info["conferir"] else ""), info["conferir"]
 
     def _summary(self) -> None:
         total, missing = len(self.job.batch.items), len(self.job.pending())
@@ -147,6 +155,7 @@ class BatchDialog(QDialog):
             self.bar.setValue(len(self.job.batch.items) - missing)
         sel = self.selected()
         self.btn_open.setEnabled(not busy)
+        self.style_box.setEnabled(not busy and self.style_box.count() > 1)
         self.btn_run.setVisible(not busy)
         self.btn_run.setEnabled(missing > 0)
         self.btn_run.setText(f"Gerar {missing} falas" if missing > 1 else "Gerar")
@@ -165,6 +174,7 @@ class BatchDialog(QDialog):
     def _start(self, items: list[Item]) -> None:
         self._release_player()  # o Windows não troca um arquivo que está tocando
         self._cancel.clear()
+        self.job.style = self.style_box.currentData() or ""
         self.errors.clear()
         self.status.setText("Abrindo o motor (a primeira vez demora mais)…")
 

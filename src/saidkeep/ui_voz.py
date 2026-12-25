@@ -248,6 +248,20 @@ class _Signals(QObject):
     finished = Signal(str)      # "" = certo; senão, o erro
 
 
+def fill_styles(box: QComboBox, store: ProfileStore, voice: str | None, wanted: str) -> None:
+    """Jeitos de falar gravados nesta voz; o `wanted` fica marcado se existir, senão o primeiro."""
+    box.blockSignals(True)
+    box.clear()
+    for s in store.styles(voice) if voice else []:
+        box.addItem(s, s)
+    if not box.count():
+        box.addItem("Gravação inteira", "")
+    box.setCurrentIndex(max(box.findData(wanted), 0))
+    box.setEnabled(box.count() > 1)
+    box.setToolTip("O motor imita o trecho que você gravou com este jeito de falar")
+    box.blockSignals(False)
+
+
 class VozPage(QStackedWidget):
     """O conteúdo da aba. Gravar a voz e gerar em lote abrem aqui dentro, no lugar do estúdio, e voltam para ele."""
 
@@ -334,6 +348,14 @@ class VozStudio(QWidget):
         self.btn_record = QPushButton("🎙 Gravar nova voz", objectName="ghost")
         self.btn_record.clicked.connect(self.record)
         row.addWidget(self.btn_record)
+        lay.addLayout(row)
+        row = QHBoxLayout()
+        row.addWidget(QLabel("Jeito de falar"))
+        self.style_box = QComboBox()
+        self.style_box.currentIndexChanged.connect(self.choose_style)
+        self.voice.currentIndexChanged.connect(
+            lambda _: fill_styles(self.style_box, self.store, self.voice.currentData(), self.cfg.voice_style))
+        row.addWidget(self.style_box, 1)
         lay.addLayout(row)
 
         lay.addWidget(QLabel("Motor de voz"))
@@ -422,6 +444,7 @@ class VozStudio(QWidget):
             self.voice.addItem(p.name, p.id)
         if select:
             self.voice.setCurrentIndex(max(self.voice.findData(select), 0))
+        fill_styles(self.style_box, self.store, self.voice.currentData(), self.cfg.voice_style)
         self.refresh()
 
     def refresh(self) -> None:
@@ -443,6 +466,11 @@ class VozStudio(QWidget):
         self.btn_cancel.setVisible(busy)
         for w in (self.voice, self.btn_record, self.text):
             w.setEnabled(not busy)
+        self.style_box.setEnabled(not busy and self.style_box.count() > 1)
+
+    def choose_style(self, _i: int) -> None:
+        self.cfg.voice_style = self.style_box.currentData() or ""
+        self.cfg.save()
 
     def choose(self, engine_id: str) -> None:
         self.cfg.voice_engine = engine_id  # vale também para a linha de comando e a API
@@ -459,7 +487,8 @@ class VozStudio(QWidget):
     def batch(self) -> None:
         from .ui_voz_lote import BatchDialog
         self._release_player()
-        self.page.open(BatchDialog(self.page, self.store, self.voice.currentData(), self.engine()), lambda d: self.page.free_gpu())
+        self.page.open(BatchDialog(self.page, self.store, self.voice.currentData(), self.engine(),
+                                   style=self.style_box.currentData() or ""), lambda d: self.page.free_gpu())
 
     def _start(self, job) -> None:
         self._cancel.clear()
@@ -485,7 +514,7 @@ class VozStudio(QWidget):
         self._start(job)
 
     def speak(self, ids: list[str]) -> None:
-        text, voice = self.text.toPlainText().strip(), self.voice.currentData()
+        text, voice, style = self.text.toPlainText().strip(), self.voice.currentData(), self.style_box.currentData() or ""
         self._release_player()
         self.results.clear()
 
@@ -502,7 +531,7 @@ class VozStudio(QWidget):
                     raise engines.Cancelled()
                 self.sig.status.emit(f"{engines.ENGINES[e].label}: gerando a fala…")
                 t = time.perf_counter()
-                enc, meta = render(self.store, voice, text, e)
+                enc, meta = render(self.store, voice, text, e, style=style)
                 path = self.out_dir / f"{stamp}_{e}.{enc.ext}"
                 path.write_bytes(enc.data)
                 path.with_suffix(".json").write_text(json.dumps(meta, ensure_ascii=False, indent=1), encoding="utf-8")

@@ -67,6 +67,28 @@ def test_one_failure_goes_on_three_stop_and_cancel(tmp_path, store, monkeypatch)
         job.run(job.pending(), lambda *a: None, lambda: True)
 
 
+def test_styles_pick_the_take_and_can_be_mixed(tmp_path, store, monkeypatch):
+    takes = store.root / "eu" / "tomadas"
+    takes.mkdir()
+    for n in ("01.wav", "03.wav"):
+        (takes / n).write_bytes(b"x")
+    (takes / "roteiro.json").write_text(json.dumps([{"file": "01.wav", "style": "Normal", "text": "n"},
+                                                    {"file": "03.wav", "style": "Animado", "text": "a"}]), encoding="utf-8")
+    assert store.styles("eu") == ["Normal", "Animado"] and store.reference("eu").text == "n"
+    assert store.reference("eu", "animado").text == "a"
+    with pytest.raises(ValueError):
+        store.reference("eu", "Bravo")
+    used, real = [], B.speak
+    monkeypatch.setattr(B, "speak", lambda e, p, ref, *a: used.append(ref.text) or real(e, p, ref, *a))
+    falas = [{"arquivo": "a", "texto": "Oi!"}, {"arquivo": "b", "texto": "Vai!"}]
+    job = B.BatchJob(B.load_list(write(tmp_path, falas)), store, "eu", "teste", tmp_path / "out")
+    job.run(job.pending(), lambda *a: None)
+    job.style = "Animado"
+    assert job.pending() == []                        # mudar o jeito não refaz sozinho o que já está pronto
+    job.run(job.batch.items[1:], lambda *a: None)
+    assert used == ["n", "n", "a"] and [job.info(i)["jeito"] for i in job.batch.items] == ["", "Animado"]
+
+
 def test_trim_and_suspicious():
     x = np.concatenate([np.zeros(24000), 0.5 * np.sin(np.arange(24000) / 10), np.zeros(24000)])
     assert 24000 <= len(B.trim(x, 24000)) <= 24000 + 2 * 960 + 2

@@ -88,9 +88,10 @@ def suspicious(text: str, seconds: float) -> bool:
 class BatchJob:
     """Uma lista, uma voz e um motor, numa pasta. O `lote.json` da pasta guarda o que já foi gerado e com qual texto."""
 
-    def __init__(self, batch: Batch, store: ProfileStore, voice: str, engine: str, out_dir: Path):
+    def __init__(self, batch: Batch, store: ProfileStore, voice: str, engine: str, out_dir: Path, style: str = ""):
         self.batch, self.store, self.engine, self.out = batch, store, engine, Path(out_dir)
         self.profile = store.get(voice)
+        self.style = style  # vale para as próximas falas; as prontas ficam como estão (dá para misturar jeitos)
         try:
             m = json.loads((self.out / MANIFEST).read_text(encoding="utf-8"))
             same = (m["voz"], m["motor"], m["taxa"]) == (voice, engine, batch.sample_rate)
@@ -116,13 +117,14 @@ class BatchJob:
         os.replace(tmp, self.out / MANIFEST)
 
     def generate(self, it: Item) -> dict:
-        res = speak(get_engine(self.engine), self.profile, self.store.reference(self.profile.id), it.text, it.language)
+        ref = self.store.reference(self.profile.id, self.style)
+        res = speak(get_engine(self.engine), self.profile, ref, it.text, it.language)
         enc = encode(trim(res.audio, res.sample_rate), res.sample_rate, self.batch.fmt, self.batch.sample_rate)
         self.out.mkdir(parents=True, exist_ok=True)
         tmp = self.path(it).with_suffix(".novo")
         tmp.write_bytes(enc.data)
         os.replace(tmp, self.path(it))  # parar no meio nunca deixa um áudio pela metade
-        self.done[it.file] = {"texto": it.text, "idioma": it.language, "segundos": round(enc.duration_s, 2),
+        self.done[it.file] = {"texto": it.text, "idioma": it.language, "jeito": self.style, "segundos": round(enc.duration_s, 2),
                               "conferir": suspicious(it.text, enc.duration_s)}
         self._save()
         return self.done[it.file]

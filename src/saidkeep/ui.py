@@ -1550,6 +1550,8 @@ class Window(QWidget):
             if self.voz is None:
                 from .ui_voz import VozPage
                 self.voz = VozPage(self.cfg)
+                self.voz.setMaximumWidth(1100)  # em tela cheia, centraliza em vez de esticar
+                self.voz_scroll.setAlignment(Qt.AlignHCenter)
                 self.voz_scroll.setWidget(self.voz)
             self.voz.enter()
         elif self.voz is not None:
