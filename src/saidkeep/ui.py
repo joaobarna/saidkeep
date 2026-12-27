@@ -117,7 +117,7 @@ QPushButton#rec[recording="true"][beat="true"] {{ border-color: {t['text']}; }}
 QPushButton#rec:disabled {{ background: {t['muted']}; border-color: {t['muted']}; }}
 QTabWidget::pane {{ border: none; }}
 QTabWidget::tab-bar {{ left: 20px; }}
-QTabBar::tab {{ padding: 7px 20px; margin-right: 8px; color: {t['muted']}; background: {t['panel']};
+QTabBar::tab {{ padding: 7px 14px; margin-right: 6px; color: {t['muted']}; background: {t['bg']};
                 border-radius: 16px; font-weight: 600; }}
 QTabBar::tab:hover {{ background: {t['hover']}; color: {t['text']}; }}
 QTabBar::tab:selected {{ background: {t['text']}; color: {t['bg']}; }}
@@ -1324,8 +1324,13 @@ class Window(QWidget):
         brand.addStretch()
         sl.addLayout(brand)
         sl.addSpacing(6)
-        sl.addWidget(self.search)
-        sl.addWidget(self.listw)
+        self.side_meetings = QWidget()  # busca e lista: só na aba Transcrição
+        ml = QVBoxLayout(self.side_meetings)
+        ml.setContentsMargins(0, 0, 0, 0)
+        ml.addWidget(self.search)
+        ml.addWidget(self.listw)
+        sl.addWidget(self.side_meetings, 1)
+        sl.addStretch(0)
 
         # barra de ações (ícones)
         def icon(txt, tip, fn):
@@ -1532,27 +1537,24 @@ class Window(QWidget):
         self.chat.setMinimumWidth(300)
         self.chat.setVisible(self.cfg.chat_open)
         split = QSplitter()
-        split.addWidget(side)
         split.addWidget(right)
         split.addWidget(self.chat)
-        split.setStretchFactor(1, 1)
-        split.setSizes([340, 780, 380])
-        side.setMinimumWidth(110)
+        split.setStretchFactor(0, 1)
+        split.setSizes([780, 380])
         right.setMinimumWidth(340)
-        split.setCollapsible(0, True)
-        split.setCollapsible(1, False)
-        split.setCollapsible(2, True)
+        split.setCollapsible(0, False)
+        split.setCollapsible(1, True)
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
         self.tabs = QTabBar()  # um modo por aba: cada um ocupa a janela inteira
         self.tabs.setDrawBase(False)
+        self.tabs.setExpanding(False)
+        self.tabs.setUsesScrollButtons(False)
         self.tabs.setCursor(Qt.PointingHandCursor)
         self.tabs.addTab("Transcrição")
         self.tabs.addTab("Voz Avatar")
-        tabrow = QHBoxLayout()
-        tabrow.setContentsMargins(12, 8, 12, 8)
-        tabrow.addWidget(self.tabs)
-        tabrow.addStretch()
+        sl.insertWidget(0, self.tabs)  # no alto da coluna da esquerda: o resto usa a altura toda
+        sl.insertSpacing(1, 6)
         self.voz = None  # a aba da voz só é montada quando aberta
         self.voz_scroll = QScrollArea()  # a tela da voz é mais larga que a janela mínima
         self.voz_scroll.setWidgetResizable(True)
@@ -1561,11 +1563,18 @@ class Window(QWidget):
         self.pages.addWidget(split)
         self.pages.addWidget(self.voz_scroll)
         self.tabs.currentChanged.connect(self.show_tab)
-        lay.addLayout(tabrow)
-        lay.addWidget(self.pages, 1)
+        self.columns = QSplitter()  # esquerda (abas) | tela do modo; a linha entre elas também ajusta a largura
+        self.columns.addWidget(side)
+        self.columns.addWidget(self.pages)
+        self.columns.setStretchFactor(1, 1)
+        self.columns.setChildrenCollapsible(False)  # sem a coluna, as abas sumiriam junto
+        lay.addWidget(self.columns, 1)
         lay.addWidget(foot)  # rodapé separado, na largura toda da janela
 
         self.apply_theme()
+        m = sl.contentsMargins()
+        side.setMinimumWidth(self.tabs.sizeHint().width() + m.left() + m.right())  # as duas abas sempre inteiras
+        self.columns.setSizes([side.minimumWidth(), 1160])
         self.refresh_list()
         self.update_target()
         if self.cfg.start_tab == "voz":
@@ -1608,6 +1617,7 @@ class Window(QWidget):
         elif self.voz is not None:
             self.voz.leave()
         self.pages.setCurrentIndex(i)
+        self.side_meetings.setVisible(i == 0)
         self.cfg.start_tab = "voz" if i == 1 else "transcricao"
         self.cfg.save()
 

@@ -171,6 +171,7 @@ def test_main_window_tabs(app, monkeypatch):
     assert [w.tabs.tabText(i) for i in range(2)] == ["Transcrição", "Voz Avatar"] and w.voz is None
     w.tabs.setCurrentIndex(1)
     assert w.pages.currentWidget() is w.voz_scroll and w.voz.active and Config.load().start_tab == "voz"
+    assert w.side_meetings.isHidden() and w.columns.widget(0).minimumWidth() >= w.tabs.sizeHint().width()   # as duas abas inteiras
     assert ui.Window().tabs.currentIndex() == 1                       # abre na última aba usada
     w.tabs.setCurrentIndex(0)
     w._lock_voz(True)
