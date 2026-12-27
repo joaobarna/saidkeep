@@ -1,6 +1,6 @@
 """API local do Voz Avatar: outros apps pedem a fala por HTTP. Só 127.0.0.1 e com token (qualquer programa do PC alcançaria a porta).
 
-GET  /v1/voices                      -> lista as vozes, com os jeitos de falar (styles)
+GET  /v1/voices                      -> lista as vozes, com os jeitos de falar (styles); em style, "auto" escolhe pela frase
 POST /v1/speak   {voice,text,style?,engine?,format?,sample_rate?,language?}            -> o áudio (cabeçalhos X-Voz-Duration e X-Voz-Segments)
 POST /v1/render  {…, out_dir}                                           -> grava <nome>.<ext> + <nome>.json e devolve o caminho
 Cabeçalho obrigatório: Authorization: Bearer <token>   (o token fica em <dados>/voz/token.txt)

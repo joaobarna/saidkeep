@@ -8,6 +8,7 @@ from typing import Protocol
 import numpy as np
 
 from .engines import get_engine
+from .estilo import resolve
 from .profiles import Profile, ProfileStore, Reference
 from .render import DEFAULT_FORMAT, DEFAULT_RATE, FORMATS, SAMPLE_RATES, Encoded, encode
 
@@ -77,6 +78,7 @@ def render(store: ProfileStore, voice: str, text: str, engine_name: str | None =
     profile = store.get(voice)
     if fmt not in FORMATS or sample_rate not in SAMPLE_RATES:  # confere antes: falar demora
         encode(np.zeros(1, dtype="float32"), sample_rate, fmt, sample_rate)
+    style = resolve(style, text, store.styles(voice))
     ref = store.reference(voice, style)
     if engine_name is None:
         from ..config import Config

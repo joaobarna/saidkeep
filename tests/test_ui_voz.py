@@ -107,8 +107,8 @@ def test_studio_install_choose_compare_and_close(app, tmp_path, monkeypatch):
     (store.root / vid / "tomadas" / "roteiro.json").write_text(json.dumps(
         [{"file": "01.wav", "style": "Normal", "text": "n"}, {"file": "03.wav", "style": "Animado", "text": "a"}]))
     d.load_voices(vid)
-    assert d.style_box.currentData() == "Normal"
-    d.style_box.setCurrentIndex(1)
+    assert d.style_box.currentData() == "auto"
+    d.style_box.setCurrentIndex(d.style_box.findData("Animado"))
     assert Config.load().voice_style == "Animado"
     d.btn_compare.click()
     _wait(app, lambda: not d.busy())
@@ -206,4 +206,30 @@ def test_batch_dialog_generates_filters_and_redoes(app, tmp_path, monkeypatch):
     assert d.btn_play.isEnabled() and [i.file for i in d.selected()] == ["vai"]
     d.btn_redo.click()
     _wait(app, lambda: not d.busy())
+    d.reject()
+
+
+def test_history_selects_group_filters_and_deletes(app, tmp_path, monkeypatch):
+    from saidkeep.ui_voz_historico import HistoryDialog
+    from saidkeep.voz import historico
+
+    falas = tmp_path / "falas"
+    falas.mkdir()
+    for n, t in (("a", "Bom dia"), ("b", "Boa noite")):
+        (falas / f"{n}.wav").write_bytes(b"x")
+        (falas / f"{n}.json").write_text(json.dumps({"text": t}))
+    d = HistoryDialog(None, falas, tmp_path / "lotes")
+    assert not d.btn_save.isEnabled()
+    d.tree.topLevelItem(0).setSelected(True)               # o título vale pelo grupo
+    assert len(d.selected()) == 2 and d.btn_save.isEnabled() and not d.btn_play.isEnabled()
+    d.search.setText("noite")
+    assert [s.text for s in d.selected()] == ["Boa noite"]  # o que a busca escondeu fica de fora
+    d.copy()
+    assert [u.fileName() for u in app.clipboard().mimeData().urls()] == ["b.wav"]
+    app.clipboard().clear()                                # sem isto o Qt cai ao encerrar o processo de teste
+    monkeypatch.setattr(QtWidgets.QMessageBox, "question", lambda *a: QtWidgets.QMessageBox.Yes)
+    real = historico.delete
+    monkeypatch.setattr(historico, "delete", lambda sel: real(sel, lambda p: os.unlink(p)))
+    d.delete()
+    assert sorted(p.name for p in falas.iterdir()) == ["a.json", "a.wav"]
     d.reject()

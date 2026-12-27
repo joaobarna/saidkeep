@@ -7,13 +7,14 @@ import threading
 from datetime import datetime
 from pathlib import Path
 
-from PySide6.QtCore import QObject, Qt, QTimer, QUrl, Signal
+from PySide6.QtCore import QEvent, QObject, Qt, QTimer, QUrl, Signal
 from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
-from PySide6.QtWidgets import (QButtonGroup, QCheckBox, QComboBox, QDialog, QFileDialog, QFormLayout, QFrame, QGridLayout,
+from PySide6.QtWidgets import (QApplication, QButtonGroup, QCheckBox, QComboBox, QDialog, QFileDialog, QFormLayout, QFrame, QGridLayout,
                                QHBoxLayout, QLabel, QLineEdit, QListWidget, QMessageBox, QProgressBar, QPushButton,
                                QRadioButton, QStackedWidget, QTextEdit, QVBoxLayout, QWidget)
 
 from .voz import engines
+from .voz.estilo import AUTO
 from .voz.profiles import ProfileStore
 from .voz.recorder import DEFAULT_QUALITY, QUALITIES, MicRecorder, MoldeSession
 from .voz.render import FORMATS
@@ -249,12 +250,15 @@ class _Signals(QObject):
 
 
 def fill_styles(box: QComboBox, store: ProfileStore, voice: str | None, wanted: str) -> None:
-    """Jeitos de falar gravados nesta voz; o `wanted` fica marcado se existir, senão o primeiro."""
+    """Jeitos de falar gravados nesta voz; o `wanted` fica marcado se existir, senão o automático."""
     box.blockSignals(True)
     box.clear()
-    for s in store.styles(voice) if voice else []:
+    styles = store.styles(voice) if voice else []
+    if len(styles) > 1:
+        box.addItem("Automático (pela frase)", AUTO)
+    for s in styles:
         box.addItem(s, s)
-    if not box.count():
+    if not styles:
         box.addItem("Gravação inteira", "")
     box.setCurrentIndex(max(box.findData(wanted), 0))
     box.setEnabled(box.count() > 1)
@@ -270,6 +274,8 @@ class VozPage(QStackedWidget):
         self.active = False  # a aba está na frente?
         self.studio = VozStudio(self, cfg, store, out_dir)
         self.addWidget(self.studio)
+        # a rolagem em volta só refaz a conta do tamanho quando avisada
+        self.currentChanged.connect(lambda _: QApplication.postEvent(self, QEvent(QEvent.LayoutRequest)))
 
     def minimumSizeHint(self):  # só a tela da frente conta: a maior delas não pode criar rolagem nas outras
         return self.currentWidget().minimumSizeHint()
@@ -345,17 +351,16 @@ class VozStudio(QWidget):
         row.addWidget(QLabel("Voz"))
         self.voice = QComboBox()
         row.addWidget(self.voice, 1)
-        self.btn_record = QPushButton("🎙 Gravar nova voz", objectName="ghost")
-        self.btn_record.clicked.connect(self.record)
-        row.addWidget(self.btn_record)
-        lay.addLayout(row)
-        row = QHBoxLayout()
+        row.addSpacing(8)
         row.addWidget(QLabel("Jeito de falar"))
         self.style_box = QComboBox()
         self.style_box.currentIndexChanged.connect(self.choose_style)
         self.voice.currentIndexChanged.connect(
             lambda _: fill_styles(self.style_box, self.store, self.voice.currentData(), self.cfg.voice_style))
         row.addWidget(self.style_box, 1)
+        self.btn_record = QPushButton("🎙 Gravar nova voz", objectName="ghost")
+        self.btn_record.clicked.connect(self.record)
+        row.addWidget(self.btn_record)
         lay.addLayout(row)
 
         lay.addWidget(QLabel("Motor de voz"))
@@ -416,6 +421,10 @@ class VozStudio(QWidget):
         self.btn_batch = QPushButton("Gerar em lote…", objectName="ghost")
         self.btn_batch.setToolTip("Muitas falas de uma vez, a partir de uma lista feita por outro app")
         self.btn_batch.clicked.connect(self.batch)
+        self.btn_history = QPushButton("Histórico", objectName="ghost")
+        self.btn_history.setToolTip("Tudo o que já foi gerado: ouvir, baixar, copiar ou excluir")
+        self.btn_history.clicked.connect(self.history)
+        end.addWidget(self.btn_history)
         end.addStretch()
         for b in (self.btn_cancel, self.btn_batch, self.btn_compare, self.btn_speak):
             end.addWidget(b)
@@ -464,7 +473,7 @@ class VozStudio(QWidget):
         self.btn_compare.setEnabled(ready and all(ok.values()))
         self.btn_batch.setEnabled(not busy and self.voice.count() > 0 and ok[self.engine()])
         self.btn_cancel.setVisible(busy)
-        for w in (self.voice, self.btn_record, self.text):
+        for w in (self.voice, self.btn_record, self.btn_history, self.text):
             w.setEnabled(not busy)
         self.style_box.setEnabled(not busy and self.style_box.count() > 1)
 
@@ -483,6 +492,15 @@ class VozStudio(QWidget):
         self._release_player()
         self.page.open(VozDialog(self.page, self.cfg.mic_device, self.store),
                        lambda d: d.saved_id and self.load_voices(d.saved_id))
+
+    def history(self) -> None:
+        from .ui_voz_historico import HistoryDialog
+        self._release_player()
+
+        def back(_d):  # o que foi excluído lá não pode continuar com botão de ouvir aqui
+            self.results = {e: p for e, p in self.results.items() if p.exists()}
+            self.refresh()
+        self.page.open(HistoryDialog(self.page, self.out_dir, self.out_dir.parent / "lotes"), back)
 
     def batch(self) -> None:
         from .ui_voz_lote import BatchDialog

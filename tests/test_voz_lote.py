@@ -87,6 +87,25 @@ def test_styles_pick_the_take_and_can_be_mixed(tmp_path, store, monkeypatch):
     assert job.pending() == []                        # mudar o jeito não refaz sozinho o que já está pronto
     job.run(job.batch.items[1:], lambda *a: None)
     assert used == ["n", "n", "a"] and [job.info(i)["jeito"] for i in job.batch.items] == ["", "Animado"]
+    job.style = "auto"                                # "Oi!" saiu no Normal e pede Animado; "Vai!" já está certo
+    assert [i.file for i in job.pending()] == ["a"]
+    job.run(job.pending(), lambda *a: None)
+    assert job.pending() == [] and job.info(job.batch.items[0])["jeito"] == "Animado"
+    job.style = "Normal"
+    job.run(job.batch.items[:1], lambda *a: None, chosen=True)
+    job.style = "auto"
+    assert job.pending() == []                        # o que foi escolhido a dedo não volta para o automático
+
+
+@pytest.mark.parametrize("text,style", [
+    ("Vai!", "Animado"), ("Parabéns, Arthur! Você chegou!", "Animado"), ("Quem vai jogar?", "Perguntas"), ("Onde está...", "Perguntas"),
+    ("Escolha o carro e a cor, e aperte o botão verde.", "Explicando"), ("Quem foi? Olhe as pistas e toque no amigo!", "Explicando"),
+    ("O gavião ganhou! Vamos jogar de novo?", "Animado"), ("Cobra a gente não pega! Fica longe e chama um adulto.", "Explicando"),
+    ("Era uma vez um ratinho. Ele não queria dormir.", "História"), ("Durma bem, meu filho.", "Baixinho"),
+    ("Hoje foi um dia lindo.", "Normal")])
+def test_detect_style(text, style):
+    from saidkeep.voz.estilo import detect, resolve
+    assert detect(text) == style and resolve("auto", text, ["Normal"]) == "Normal" and resolve("auto", text, []) == ""
 
 
 def test_trim_and_suspicious():

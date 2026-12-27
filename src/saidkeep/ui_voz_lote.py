@@ -51,6 +51,7 @@ class BatchDialog(QDialog):
         from .ui_voz import fill_styles
         self.style_box = QComboBox()
         fill_styles(self.style_box, store, voice, style)
+        self.style_box.currentIndexChanged.connect(self._style_changed)
         top.addWidget(self.btn_open)
         top.addSpacing(12)
         top.addWidget(QLabel("Jeito de falar"))
@@ -62,7 +63,7 @@ class BatchDialog(QDialog):
         self.table.setHorizontalHeaderLabels(["Fala", "Situação"])
         self.table.verticalHeader().hide()
         self.table.horizontalHeader().setSectionResizeMode(0, QHeaderView.Stretch)
-        self.table.setColumnWidth(1, 230)
+        self.table.setColumnWidth(1, 270)
         self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
         self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
         self.table.itemSelectionChanged.connect(self.refresh)
@@ -113,7 +114,7 @@ class BatchDialog(QDialog):
             return
         # pasta própria por lista, voz e motor: trocar de voz não mistura os áudios
         self.job = BatchJob(batch, self.store, self.voice, self.engine_id,
-                            self.out_root / f"{batch.name}_{self.voice}_{self.engine_id}")
+                            self.out_root / f"{batch.name}_{self.voice}_{self.engine_id}", self.style_box.currentData() or "")
         self.errors.clear()
         self.table.setRowCount(len(batch.items))
         for r, it in enumerate(batch.items):
@@ -124,15 +125,24 @@ class BatchDialog(QDialog):
         self.refresh()
         self._summary()
 
+    def _style_changed(self, _i: int) -> None:
+        if self.job:
+            self.job.style = self.style_box.currentData() or ""
+            self.refresh()
+            self._summary()
+
     def _state(self, it: Item) -> tuple[str, bool]:
         """(texto da situação, precisa de atenção)"""
         info = self.job.info(it)
         if it.file in self.errors:
             return "Erro: " + self.errors[it.file], True
         if info is None:
-            return "Falta gerar", False
-        how = info.get("jeito") or "Normal"  # as primeiras versões só tinham o Normal e não anotavam
-        return f"{info['segundos']:.1f} s  ·  {how}" + ("  ·  conferir" if info["conferir"] else ""), info["conferir"]
+            plan = self.job.style_for(it)
+            return "Falta gerar" + (f"  ·  {plan}" if plan else ""), False
+        how = self.job.used(info)
+        if self.job.outdated(it):
+            return f"Refazer  ·  {how} → {self.job.style_for(it)}", False
+        return f"{info['segundos']:.1f} s" + (f"  ·  {how}" if how else "") + ("  ·  conferir" if info["conferir"] else ""), info["conferir"]
 
     def _summary(self) -> None:
         total, missing = len(self.job.batch.items), len(self.job.pending())
@@ -162,16 +172,16 @@ class BatchDialog(QDialog):
         self.btn_cancel.setVisible(busy)
         self.btn_play.setEnabled(len(sel) == 1 and self.job.info(sel[0]) is not None)
         self.btn_redo.setEnabled(bool(sel) and not busy)
-        self.btn_zip.setEnabled(bool(self.job) and not busy and missing < len(self.job.batch.items))
+        self.btn_zip.setEnabled(bool(self.job) and not busy and any(self.job.info(i) for i in self.job.batch.items))
 
     # ---- ações ----
     def run(self) -> None:
         self._start(self.job.pending())
 
     def redo(self) -> None:
-        self._start(self.selected())
+        self._start(self.selected(), chosen=True)
 
-    def _start(self, items: list[Item]) -> None:
+    def _start(self, items: list[Item], chosen: bool = False) -> None:
         self._release_player()  # o Windows não troca um arquivo que está tocando
         self._cancel.clear()
         self.job.style = self.style_box.currentData() or ""
@@ -182,7 +192,7 @@ class BatchDialog(QDialog):
             error = ""
             try:
                 engines.get_engine(self.engine_id)
-                self.job.run(items, self.sig.item.emit, self._cancel.is_set)
+                self.job.run(items, self.sig.item.emit, self._cancel.is_set, chosen)
             except engines.Cancelled:
                 error = "Parado. O que já foi gerado está guardado."
             except Exception as e:  # noqa: BLE001

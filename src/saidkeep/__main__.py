@@ -379,7 +379,7 @@ def main():
     vz.add_argument("--molde", default="", help="(criar) wav com a sua voz")
     vz.add_argument("--confirmo-que-a-voz-e-minha", action="store_true", help="(criar) obrigatório")
     vz.add_argument("--voz", default="", help="(falar) id da voz")
-    vz.add_argument("--jeito", default="", help="(falar, lote) trecho imitado: Normal, Animado, História… (veja em listar)")
+    vz.add_argument("--jeito", default="", help="(falar, lote) trecho imitado: Normal, Animado, História… (veja em listar) ou auto, que escolhe pela frase")
     vz.add_argument("--formato", default="wav", help="wav | wav24 | wavf32 | flac | ogg")
     vz.add_argument("--taxa", type=int, default=48000, help="16000 a 48000 Hz (48000 = vídeo)")
     vz.add_argument("--idioma", default=None)

@@ -16,6 +16,7 @@ from pathlib import Path
 import numpy as np
 
 from .engines import Cancelled, get_engine
+from .estilo import AUTO, resolve
 from .profiles import ProfileStore, slug
 from .render import FORMATS, SAMPLE_RATES, encode
 from .synth import speak
@@ -92,6 +93,7 @@ class BatchJob:
         self.batch, self.store, self.engine, self.out = batch, store, engine, Path(out_dir)
         self.profile = store.get(voice)
         self.style = style  # vale para as próximas falas; as prontas ficam como estão (dá para misturar jeitos)
+        self.styles = store.styles(voice)
         try:
             m = json.loads((self.out / MANIFEST).read_text(encoding="utf-8"))
             same = (m["voz"], m["motor"], m["taxa"]) == (voice, engine, batch.sample_rate)
@@ -107,8 +109,20 @@ class BatchJob:
         d = self.done.get(it.file)
         return d if d and d["texto"] == it.text and d["idioma"] == it.language and self.path(it).exists() else None
 
+    def style_for(self, it: Item) -> str:
+        return resolve(self.style, it.text, self.styles)
+
+    def used(self, info: dict) -> str:
+        """Jeito com que uma fala pronta foi feita; vazio (ou não anotado, nas primeiras versões) é o primeiro trecho."""
+        return info.get("jeito") or (self.styles[0] if self.styles else "")
+
+    def outdated(self, it: Item) -> bool:
+        """No automático: pronta, mas com outro jeito que não o da frase. O que a pessoa refez escolhendo o jeito fica."""
+        info = self.info(it)
+        return bool(info) and self.style == AUTO and not info.get("escolhido") and self.used(info) != self.style_for(it)
+
     def pending(self) -> list[Item]:
-        return [i for i in self.batch.items if self.info(i) is None]
+        return [i for i in self.batch.items if self.info(i) is None or self.outdated(i)]
 
     def _save(self) -> None:
         m = {"voz": self.profile.id, "motor": self.engine, "taxa": self.batch.sample_rate, "falas": self.done}
@@ -116,28 +130,30 @@ class BatchJob:
         tmp.write_text(json.dumps(m, ensure_ascii=False, indent=1), encoding="utf-8")
         os.replace(tmp, self.out / MANIFEST)
 
-    def generate(self, it: Item) -> dict:
-        ref = self.store.reference(self.profile.id, self.style)
+    def generate(self, it: Item, chosen: bool = False) -> dict:
+        style = self.style_for(it)
+        ref = self.store.reference(self.profile.id, style)
         res = speak(get_engine(self.engine), self.profile, ref, it.text, it.language)
         enc = encode(trim(res.audio, res.sample_rate), res.sample_rate, self.batch.fmt, self.batch.sample_rate)
         self.out.mkdir(parents=True, exist_ok=True)
         tmp = self.path(it).with_suffix(".novo")
         tmp.write_bytes(enc.data)
         os.replace(tmp, self.path(it))  # parar no meio nunca deixa um áudio pela metade
-        self.done[it.file] = {"texto": it.text, "idioma": it.language, "jeito": self.style, "segundos": round(enc.duration_s, 2),
+        self.done[it.file] = {"texto": it.text, "idioma": it.language, "jeito": style, "escolhido": chosen and self.style != AUTO,
+                              "segundos": round(enc.duration_s, 2),
                               "conferir": suspicious(it.text, enc.duration_s)}
         self._save()
         return self.done[it.file]
 
     def run(self, items: list[Item], report: Callable[[Item, dict | None, str], None],
-            cancelled: Callable[[], bool] = lambda: False) -> int:
-        """Gera as falas pedidas. Uma que falha não para as outras, mas 3 seguidas param tudo. Devolve quantas falharam."""
+            cancelled: Callable[[], bool] = lambda: False, chosen: bool = False) -> int:
+        """Gera as falas pedidas (`chosen`: a pessoa escolheu estas a dedo). Uma que falha não para as outras, mas 3 seguidas param tudo. Devolve quantas falharam."""
         failed = streak = 0
         for it in items:
             if cancelled():
                 raise Cancelled()
             try:
-                info = self.generate(it)
+                info = self.generate(it, chosen)
             except Exception as e:  # noqa: BLE001
                 if cancelled():
                     raise Cancelled() from e
