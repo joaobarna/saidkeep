@@ -234,7 +234,7 @@ def test_worker_engine_speaks_switches_and_reports_errors(store, fake_engines):
     assert engines._active.name == "chatterbox" and not first.alive()   # um por vez na placa de vídeo
     with pytest.raises(ValueError, match="ruim"):
         render(store, "joao-barnabe", "Falha.", "chatterbox")
-    with pytest.raises(ValueError, match="parou de repente"):
+    with pytest.raises(ValueError, match="fechou sozinho"):
         render(store, "joao-barnabe", "Morre.", "chatterbox")
     render(store, "joao-barnabe", "Voltou.", "chatterbox")   # depois de cair, abre de novo sozinho
 
@@ -269,3 +269,14 @@ def test_run_step_fails_with_output_and_can_be_cancelled(tmp_path):
         engines._run([sys.executable, "-c", crlf], dict(os.environ), None, lambda: False)
     with pytest.raises(engines.Cancelled):
         engines._run([sys.executable, "-c", "import time; time.sleep(60)"], dict(os.environ), None, lambda: True)
+
+
+def test_engine_env_drops_the_app_dlls(tmp_path, monkeypatch):
+    import os
+    app, other = tmp_path / "SaidKeep", tmp_path / "SaidKeepOutro"
+    app.mkdir()
+    monkeypatch.chdir(app)  # aberto na própria pasta: valor que não é caminho continua lá
+    j = os.pathsep.join
+    env = engines._without_app({"Path": j([str(app / "_internal"), str(other), str(app)]), "SSL_CERT_FILE": str(app / "_internal" / "c.pem"),
+                                "TEMP": str(tmp_path), "ARCH": "AMD64"}, [app])
+    assert env == {"Path": str(other), "TEMP": str(tmp_path), "ARCH": "AMD64"}

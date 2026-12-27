@@ -2,20 +2,23 @@
 from __future__ import annotations
 
 import threading
+import time
 from pathlib import Path
 
 from PySide6.QtCore import QObject, QUrl, Signal
 from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
 from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QDialog, QFileDialog, QHBoxLayout, QHeaderView, QLabel,
-                               QMessageBox, QProgressBar, QPushButton, QTableWidget, QTableWidgetItem, QVBoxLayout)
+                               QMessageBox, QPushButton, QTableWidget, QTableWidgetItem, QVBoxLayout)
 
+from .ui_voz_aviso import Banner
 from .voz import engines
 from .voz.batch import BatchJob, Item, load_list
 
 
 class _Signals(QObject):
+    begin = Signal(object)              # Item que começou a ser gerado
     item = Signal(object, object, str)  # Item, dados (ou None), erro
-    finished = Signal(str)
+    finished = Signal(str, str)         # erro ("" = certo) e os detalhes dele
 
 
 class BatchDialog(QDialog):
@@ -31,6 +34,7 @@ class BatchDialog(QDialog):
         self._thread: threading.Thread | None = None
         self._cancel, self._closing = threading.Event(), False
         self.sig = _Signals()
+        self.sig.begin.connect(self._on_begin)
         self.sig.item.connect(self._on_item)
         self.sig.finished.connect(self._on_finished)
 
@@ -59,29 +63,29 @@ class BatchDialog(QDialog):
         top.addStretch()
         top.addWidget(self.only_check)
         lay.addLayout(top)
+        self.status = Banner()  # em cima da lista: é o que diz se está trabalhando, se acabou ou se falhou
+        self.status.show_state("info", "Abra a lista de falas", "É o arquivo .json feito pelo outro app.")
+        self._doing: Item | None = None
+        self._total = self._count = 0
+        self._first = 0.0
+        lay.addWidget(self.status)
         self.table = QTableWidget(0, 2)
         self.table.setHorizontalHeaderLabels(["Fala", "Situação"])
         self.table.verticalHeader().hide()
         self.table.horizontalHeader().setSectionResizeMode(0, QHeaderView.Stretch)
-        self.table.setColumnWidth(1, 270)
+        self.table.setColumnWidth(1, 330)
         self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
         self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
         self.table.itemSelectionChanged.connect(self.refresh)
         self.table.itemDoubleClicked.connect(lambda _: self.play())
         lay.addWidget(self.table, 1)
-        self.bar = QProgressBar()
-        self.bar.setTextVisible(False)
-        lay.addWidget(self.bar)
-        self.status = QLabel("Abra a lista de falas (.json) feita pelo outro app.", objectName="note")
-        self.status.setWordWrap(True)
-        lay.addWidget(self.status)
         end = QHBoxLayout()
         close = QPushButton("← Voltar", objectName="ghost")
         self.btn_play = QPushButton("▶ Ouvir", objectName="ghost")
         self.btn_redo = QPushButton("Refazer selecionadas", objectName="ghost")
         self.btn_zip = QPushButton("Salvar pacote (.zip)…", objectName="ghost")
-        self.btn_cancel = QPushButton("Parar", objectName="ghost")
-        self.btn_run = QPushButton("Gerar", objectName="flat")
+        self.btn_cancel = QPushButton("Parar", objectName="stop")
+        self.btn_run = QPushButton("Gerar", objectName="primary")
         for b, fn in ((close, self.reject), (self.btn_play, self.play), (self.btn_redo, self.redo),
                       (self.btn_zip, self.save_zip), (self.btn_cancel, self.cancel), (self.btn_run, self.run)):
             b.setAutoDefault(False)
@@ -121,7 +125,6 @@ class BatchDialog(QDialog):
             for c, t in enumerate((it.text, "")):
                 self.table.setItem(r, c, QTableWidgetItem(t))
             self.table.item(r, 0).setToolTip(it.file)
-        self.bar.setMaximum(len(batch.items))
         self.refresh()
         self._summary()
 
@@ -134,21 +137,29 @@ class BatchDialog(QDialog):
     def _state(self, it: Item) -> tuple[str, bool]:
         """(texto da situação, precisa de atenção)"""
         info = self.job.info(it)
+        if it == self._doing:
+            return "⏳ Gerando agora…", False
         if it.file in self.errors:
-            return "Erro: " + self.errors[it.file], True
+            return "❌ Erro: " + self.errors[it.file], True
         if info is None:
             plan = self.job.style_for(it)
             return "Falta gerar" + (f"  ·  {plan}" if plan else ""), False
         how = self.job.used(info)
         if self.job.outdated(it):
-            return f"Refazer  ·  {how} → {self.job.style_for(it)}", False
-        return f"{info['segundos']:.1f} s" + (f"  ·  {how}" if how else "") + ("  ·  conferir" if info["conferir"] else ""), info["conferir"]
+            return f"Falta refazer  ·  {self.job.style_for(it)} (está em {how})", False
+        return f"✅ {info['segundos']:.1f} s" + (f"  ·  {how}" if how else "") + ("  ·  ⚠ conferir" if info["conferir"] else ""), info["conferir"]
 
     def _summary(self) -> None:
         total, missing = len(self.job.batch.items), len(self.job.pending())
         check = sum(self._state(i)[1] for i in self.job.batch.items)
-        extra = f" {check} para conferir: ouça e refaça se saiu estranha." if check else ""
-        self.status.setText(f"{total - missing} de {total} falas prontas.{extra}")
+        extra = f"{check} para conferir: ouça e refaça se saiu estranha." if check else ""
+        redo = sum(self.job.outdated(i) for i in self.job.batch.items)
+        if missing:
+            todo = f"Faltam {missing}" + (f", sendo {redo} para refazer com outro jeito" if redo else "")
+            self.status.show_state("info", f"{total - missing} de {total} falas prontas",
+                                   " ".join(x for x in (f"{todo}. Clique em Gerar para começar.", extra) if x))
+        else:
+            self.status.show_state("ok", f"As {total} falas estão prontas", extra or "Salve o pacote para levar ao outro app.")
 
     def selected(self) -> list[Item]:
         return [self.job.batch.items[r] for r in sorted({i.row() for i in self.table.selectedIndexes()})
@@ -162,13 +173,17 @@ class BatchDialog(QDialog):
                 self.table.item(r, 1).setText(text)
                 self.table.item(r, 1).setToolTip(text)
                 self.table.setRowHidden(r, self.only_check.isChecked() and not attention)
-            self.bar.setValue(len(self.job.batch.items) - missing)
         sel = self.selected()
         self.btn_open.setEnabled(not busy)
         self.style_box.setEnabled(not busy and self.style_box.count() > 1)
         self.btn_run.setVisible(not busy)
         self.btn_run.setEnabled(missing > 0)
         self.btn_run.setText(f"Gerar {missing} falas" if missing > 1 else "Gerar")
+        self.btn_redo.setText(f"Refazer {len(sel)} selecionada{'s' if len(sel) > 1 else ''}" if sel else "Refazer selecionadas")
+        self.btn_redo.setToolTip("" if sel else "Clique antes nas falas da lista que quer refazer (Ctrl ou Shift para várias)")
+        self.btn_redo.setVisible(not busy)
+        self.btn_zip.setVisible(not busy)
+        self.btn_cancel.setEnabled(not self._cancel.is_set())
         self.btn_cancel.setVisible(busy)
         self.btn_play.setEnabled(len(sel) == 1 and self.job.info(sel[0]) is not None)
         self.btn_redo.setEnabled(bool(sel) and not busy)
@@ -186,38 +201,62 @@ class BatchDialog(QDialog):
         self._cancel.clear()
         self.job.style = self.style_box.currentData() or ""
         self.errors.clear()
-        self.status.setText("Abrindo o motor (a primeira vez demora mais)…")
+        self._total, self._count, self._doing = len(items), 0, None
+        self.status.show_state("work", "Abrindo o motor de voz…", "Pode levar alguns minutos na primeira vez. Depois as falas saem em sequência.")
 
         def work():
-            error = ""
+            error = details = ""
             try:
                 engines.get_engine(self.engine_id)
-                self.job.run(items, self.sig.item.emit, self._cancel.is_set, chosen)
+                self.job.run(items, self.sig.item.emit, self._cancel.is_set, chosen, self.sig.begin.emit)
             except engines.Cancelled:
-                error = "Parado. O que já foi gerado está guardado."
+                pass
             except Exception as e:  # noqa: BLE001
-                error = "Parado. O que já foi gerado está guardado." if self._cancel.is_set() else str(e) or type(e).__name__
-            self.sig.finished.emit(error)
+                error, details = str(e) or type(e).__name__, getattr(e, "details", "")
+            self.sig.finished.emit(error, details)
         self._thread = threading.Thread(target=work, daemon=True)
         self._thread.start()
         self.refresh()
 
-    def _on_item(self, it: Item, info: dict | None, error: str) -> None:
-        if error:
-            self.errors[it.file] = error
+    def _row(self, it: Item) -> None:
         r = self.job.batch.items.index(it)
         self.table.item(r, 1).setText(self._state(it)[0])
         self.table.scrollToItem(self.table.item(r, 0))
-        self.bar.setValue(len(self.job.batch.items) - len(self.job.pending()))
-        if not self._cancel.is_set():
-            self.status.setText(f"Gerando… {self.bar.value()} de {self.bar.maximum()} prontas. Pode deixar rodando.")
 
-    def _on_finished(self, error: str) -> None:
-        self._thread = None
+    def _on_begin(self, it: Item) -> None:
+        if self._cancel.is_set():
+            return
+        self._first = self._first if self._count else time.monotonic()
+        self._doing = it
+        self._row(it)
+        left = ""
+        if self._count >= 3:  # antes disso a conta ainda não diz nada
+            mins = round((time.monotonic() - self._first) / self._count * (self._total - self._count) / 60)
+            left = f"  ·  faltam uns {mins} min" if mins else "  ·  falta menos de 1 min"
+        self.status.show_state("work", f"Gerando {self._count + 1} de {self._total}{left}", f"“{it.text}”",
+                               done=self._count, total=self._total)
+
+    def _on_item(self, it: Item, info: dict | None, error: str) -> None:
+        if error:
+            self.errors[it.file] = error
+        self._doing = None
+        self._count += 1
+        self._row(it)
+
+    def _on_finished(self, error: str, details: str) -> None:
+        self._thread, self._doing = None, None
+        stopped = self._cancel.is_set()
         self.refresh()
         self._summary()
-        if error:
-            self.status.setText(error)
+        if stopped:
+            self.status.show_state("info", "Parado", f"{self._count} feita{'s' if self._count != 1 else ''} agora. "
+                                                     "O que ficou pronto está guardado; clique em Gerar para continuar.")
+        elif error:
+            self.status.show_state("error", "Não consegui gerar: nada está rodando", error, details)
+        elif self.errors:
+            self.status.show_state("error", f"{len(self.errors)} de {self._total} falas deram erro",
+                                   "Elas estão marcadas na lista: selecione e clique em Refazer para tentar de novo.",
+                                   "\n".join(f"{k}: {v}" for k, v in self.errors.items()))
         if self._cancel.is_set():
             engines.close_active()  # parado enquanto o motor abria: ele pode ter ficado carregado
         if self._closing:
@@ -227,7 +266,8 @@ class BatchDialog(QDialog):
 
     def cancel(self) -> None:
         self._cancel.set()
-        self.status.setText("Parando…")
+        self.status.show_state("work", "Parando…")
+        self.btn_cancel.setEnabled(False)
         engines.close_active()
 
     def _release_player(self) -> None:
@@ -247,7 +287,7 @@ class BatchDialog(QDialog):
         if name:
             try:
                 n = self.job.export_zip(Path(name))
-                self.status.setText(f"Pacote com {n} falas salvo em {name}")
+                self.status.show_state("ok", f"Pacote com {n} falas salvo", name)
             except OSError as e:
                 QMessageBox.warning(self, "Voz Avatar", f"Não consegui salvar: {e}")
 

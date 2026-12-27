@@ -146,12 +146,14 @@ class BatchJob:
         return self.done[it.file]
 
     def run(self, items: list[Item], report: Callable[[Item, dict | None, str], None],
-            cancelled: Callable[[], bool] = lambda: False, chosen: bool = False) -> int:
+            cancelled: Callable[[], bool] = lambda: False, chosen: bool = False,
+            begin: Callable[[Item], None] = lambda it: None) -> int:
         """Gera as falas pedidas (`chosen`: a pessoa escolheu estas a dedo). Uma que falha não para as outras, mas 3 seguidas param tudo. Devolve quantas falharam."""
         failed = streak = 0
         for it in items:
             if cancelled():
                 raise Cancelled()
+            begin(it)
             try:
                 info = self.generate(it, chosen)
             except Exception as e:  # noqa: BLE001

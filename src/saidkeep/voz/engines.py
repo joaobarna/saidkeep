@@ -32,7 +32,11 @@ NEED_GB = 20  # folga em disco para instalar um motor (pacotes, modelos e tempor
 
 
 class EngineError(ValueError):
-    pass
+    """`details`: o fim do registro do motor, para mostrar em "Ver detalhes"."""
+
+    def __init__(self, message: str, details: str = ""):
+        super().__init__(message)
+        self.details = details
 
 
 @dataclass(frozen=True)
@@ -85,10 +89,38 @@ def installed(engine_id: str) -> bool:
     return _marker(engine_id).exists() and _python(engine_id).exists()
 
 
+def _without_app(env: dict[str, str], app_dirs: list[Path]) -> dict[str, str]:
+    """Tira do ambiente o que é do próprio app: as DLLs dele (outro Python, outra CUDA) derrubariam o Python do motor.
+
+    O app instalado (PyInstaller) põe a pasta dele no PATH e nas variáveis do Qt, e a transcrição põe as DLLs da CUDA."""
+    roots = [os.path.normcase(os.path.abspath(d)) for d in app_dirs]
+
+    def ours(p: str) -> bool:
+        # só caminho completo: com o app aberto na pasta dele, um valor comum ("AMD64") viraria "pasta do app\AMD64"
+        q = os.path.normcase(os.path.abspath(p)) if os.path.isabs(p) else ""
+        return any(q == r or q.startswith(r + os.sep) for r in roots)
+    out = {}
+    for k, v in env.items():
+        if k.upper() == "PATH":
+            out[k] = os.pathsep.join(p for p in v.split(os.pathsep) if p and not ours(p))
+        elif not any(ours(p) for p in v.split(os.pathsep)):
+            out[k] = v
+    return out
+
+
+def _app_dirs() -> list[Path]:
+    from ..runtime import cuda_dir, dll_search_dirs, is_frozen
+    dirs = [cuda_dir(), *dll_search_dirs()]
+    if is_frozen():
+        dirs += [Path(sys.executable).resolve().parent, Path(sys._MEIPASS)]
+    return dirs
+
+
 def _env(engine_id: str) -> dict[str, str]:
     root = engines_dir()
     env = {k: v for k, v in os.environ.items()
-           if not k.startswith(("PYTHON", "UV_", "VIRTUAL_ENV", "HF_", "ANTHROPIC_", "NEXTCLOUD_"))}
+           if not k.startswith(("PYTHON", "UV_", "VIRTUAL_ENV", "HF_", "ANTHROPIC_", "NEXTCLOUD_", "_PYI", "_MEIPASS", "QT_", "QML"))}
+    env = _without_app(env, _app_dirs())
     env.update(HF_HOME=str(root / engine_id / "modelos"), HF_HUB_DISABLE_TELEMETRY="1", HF_HUB_DISABLE_SYMLINKS_WARNING="1",
                UV_CACHE_DIR=str(root / ".cache"), UV_PYTHON_INSTALL_DIR=str(root / "python"), UV_NO_CONFIG="1",
                PYTHONUTF8="1")
@@ -213,22 +245,33 @@ class WorkerEngine:
         self._n = 0
         self._tmp = Path(tempfile.mkdtemp(prefix="saidkeep-voz-"))
         self._log = open(engines_dir() / engine_id / "motor.log", "wb")
-        cmd = [str(_python(engine_id)), "-I", str(HERE / "worker.py"), engine_id]
+        cmd = [str(_python(engine_id)), "-I", "-X", "faulthandler", str(HERE / "worker.py"), engine_id]
         self._p = _popen(cmd, env={**_env(engine_id), "HF_HUB_OFFLINE": "1"}, stdin=subprocess.PIPE,
                          stdout=subprocess.PIPE, stderr=self._log)
+
+    def _tail(self) -> str:
+        """O fim do registro. O motor.log é refeito a cada abertura: a falha também fica no log do app."""
+        try:
+            text = Path(self._log.name).read_text(encoding="utf-8", errors="replace")[-6000:].strip()
+        except OSError:
+            text = ""
+        text = text or "O motor não escreveu nada antes de fechar."
+        log.error("motor de voz %s falhou:\n%s", self.name, text)
+        return f"{text}\n\nRegistro: {self._log.name}"
 
     def _read(self) -> dict:
         line = self._p.stdout.readline()
         if not line:
             self._p.kill()  # a saída fechou: garante que o processo acabou, para o próximo pedido abrir outro
             self._p.wait()
-            raise EngineError(f"O motor de voz parou de repente. Detalhes em {self._log.name}")
+            code = self._p.returncode
+            raise EngineError(f"O motor de voz fechou sozinho (código {code & 0xFFFFFFFF:#x}).", self._tail())
         return json.loads(line)
 
     def wait_ready(self) -> None:
         r = self._read()
         if not r.get("ready"):
-            raise EngineError(f"O motor de voz não abriu: {r.get('error')}. Detalhes em {self._log.name}")
+            raise EngineError(f"O motor de voz não abriu: {r.get('error')}", self._tail())
         self.device = r["device"]
 
     def synthesize(self, text: str, ref: Reference, language: str) -> np.ndarray:
@@ -242,7 +285,7 @@ class WorkerEngine:
             self._p.stdin.write(json.dumps(req).encode() + b"\n")
             self._p.stdin.flush()
         except OSError as e:
-            raise EngineError(f"O motor de voz foi encerrado. Detalhes em {self._log.name}") from e
+            raise EngineError("O motor de voz foi encerrado.", self._tail()) from e
         r = self._read()
         if not r["ok"]:
             raise EngineError(f"O motor não conseguiu falar o trecho: {r['error']}")

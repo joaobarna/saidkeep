@@ -129,6 +129,26 @@ QComboBox#lang {{ background: transparent; border: none; border-radius: 8px; pad
                   min-width: 96px; font-weight: 600; }}
 QComboBox#lang:hover {{ background: {t['hover']}; }}
 QComboBox#lang:disabled {{ color: {t['muted']}; }}
+QTableView, QTreeView {{ background: {t['panel']}; border: 1px solid {t['border']}; gridline-color: {t['border']}; outline: none; }}
+QTableView::item:selected, QTreeView::item:selected {{ background: {t['hover']}; color: {t['text']}; }}
+QHeaderView {{ background: {t['panel']}; }}
+QHeaderView::section {{ background: {t['panel']}; color: {t['muted']}; border: none; border-bottom: 1px solid {t['border']};
+                        padding: 6px 8px; font-weight: 600; }}
+QPushButton#primary {{ background: {t['accent']}; color: {t['accent_text']}; border: 1px solid {t['accent']};
+                        border-radius: 10px; padding: 8px 18px; font-weight: 700; }}
+QPushButton#primary:hover {{ background: {t['text']}; color: {t['bg']}; border-color: {t['text']}; }}
+QPushButton#primary:disabled {{ background: {t['border']}; color: {t['muted']}; border-color: {t['border']}; }}
+QPushButton#stop {{ background: {t['danger']}; color: #FFFFFF; border: 1px solid {t['danger']}; border-radius: 10px;
+                     padding: 8px 18px; font-weight: 700; }}
+QPushButton#stop:disabled {{ background: {t['muted']}; border-color: {t['muted']}; }}
+QFrame#aviso {{ background: {t['panel']}; border: 1px solid {t['border']}; border-radius: 12px; }}
+QFrame#aviso[tipo="work"] {{ border: 2px solid {t['accent']}; }}
+QFrame#aviso[tipo="ok"] {{ border: 1px solid {t['accent']}; }}
+QFrame#aviso[tipo="error"] {{ border: 2px solid {t['danger']}; }}
+QFrame#aviso QLabel {{ background: transparent; }}
+QLabel#avisoTitulo {{ font-weight: 700; }}
+QFrame#aviso QProgressBar {{ background: {t['border']}; border: none; border-radius: 4px; }}
+QFrame#aviso QProgressBar::chunk {{ background: {t['accent']}; border-radius: 4px; }}
 QPushButton#flat {{ background: transparent; border: none; border-radius: 8px; padding: 8px 12px; font-weight: 600; }}
 QPushButton#flat:hover {{ background: {t['hover']}; }}
 QPushButton#flat:disabled {{ color: {t['muted']}; }}
@@ -1527,6 +1547,9 @@ class Window(QWidget):
 
     # ---- tema ----
     def apply_theme(self):
+        hints = QApplication.styleHints()
+        if hasattr(hints, "setColorScheme"):  # Qt 6.8+: listas e seletores do sistema seguem o tema do app, não o do Windows
+            hints.setColorScheme(Qt.ColorScheme.Light if self.cfg.theme == "claro" else Qt.ColorScheme.Dark)
         css = make_style(THEMES.get(self.cfg.theme, THEMES["escuro"]))
         self.setStyleSheet(css)
         self.mini.setStyleSheet(css)

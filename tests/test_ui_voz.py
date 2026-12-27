@@ -199,13 +199,23 @@ def test_batch_dialog_generates_filters_and_redoes(app, tmp_path, monkeypatch):
     assert d.btn_run.text() == "Gerar 2 falas"
     d.btn_run.click()
     _wait(app, lambda: not d.busy())
-    assert not d.job.pending() and "2 de 2" in d.status.text() and d.btn_zip.isEnabled()
+    assert not d.job.pending() and d.status.kind == "ok" and "2 falas estão prontas" in d.status.text() and d.btn_zip.isEnabled()
     d.only_check.setChecked(True)
     assert d.table.isRowHidden(0) and not d.table.isRowHidden(1)
     d.table.selectRow(1)
     assert d.btn_play.isEnabled() and [i.file for i in d.selected()] == ["vai"]
+    assert d.btn_redo.text() == "Refazer 1 selecionada"
+    d.btn_redo.click()
+    assert d.status.kind == "work" and d.status.bar.isVisibleTo(d) and d.btn_cancel.isVisibleTo(d)   # clicou: aparece na hora
+    _wait(app, lambda: not d.busy())
+    from saidkeep.voz import engines
+
+    def broken(e):
+        raise engines.EngineError("O motor de voz fechou sozinho (código 0xc0000005).", "Fatal Python error")
+    monkeypatch.setattr(engines, "get_engine", broken)
     d.btn_redo.click()
     _wait(app, lambda: not d.busy())
+    assert d.status.kind == "error" and "0xc0000005" in d.status.text() and d.status.more.isVisibleTo(d)
     d.reject()
 
 

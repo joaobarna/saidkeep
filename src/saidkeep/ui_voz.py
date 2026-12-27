@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (QApplication, QButtonGroup, QCheckBox, QComboBox,
                                QHBoxLayout, QLabel, QLineEdit, QListWidget, QMessageBox, QProgressBar, QPushButton,
                                QRadioButton, QStackedWidget, QTextEdit, QVBoxLayout, QWidget)
 
+from .ui_voz_aviso import Banner
 from .voz import engines
 from .voz.estilo import AUTO
 from .voz.profiles import ProfileStore
@@ -246,7 +247,7 @@ class VozDialog(QDialog):
 class _Signals(QObject):
     status = Signal(str)
     spoke = Signal(object)      # {engine, path, seconds, took}
-    finished = Signal(str)      # "" = certo; senão, o erro
+    finished = Signal(str, str)  # erro ("" = certo) e os detalhes dele
 
 
 def fill_styles(box: QComboBox, store: ProfileStore, voice: str | None, wanted: str) -> None:
@@ -340,7 +341,7 @@ class VozStudio(QWidget):
         self._cancel = threading.Event()
         self.results: dict[str, Path] = {}
         self.sig = _Signals()
-        self.sig.status.connect(lambda m: self.status.setText(m))
+        self.sig.status.connect(self._on_status)
         self.sig.spoke.connect(self._on_spoke)
         self.sig.finished.connect(self._on_finished)
 
@@ -408,15 +409,14 @@ class VozStudio(QWidget):
         self.text.setMinimumHeight(64)
         self.text.textChanged.connect(self.refresh)
         lay.addWidget(self.text)
-        self.status = QLabel("", objectName="note")
-        self.status.setWordWrap(True)
+        self.status, self._last = Banner(), ""
         lay.addWidget(self.status)
         end = QHBoxLayout()
-        self.btn_cancel = QPushButton("Cancelar", objectName="ghost")
+        self.btn_cancel = QPushButton("Cancelar", objectName="stop")
         self.btn_cancel.clicked.connect(self.cancel)
         self.btn_compare = QPushButton("Comparar os dois", objectName="ghost")
         self.btn_compare.clicked.connect(lambda: self.speak(list(engines.ENGINES)))
-        self.btn_speak = QPushButton("Gerar fala", objectName="flat")
+        self.btn_speak = QPushButton("Gerar fala", objectName="primary")
         self.btn_speak.clicked.connect(lambda: self.speak([self.engine()]))
         self.btn_batch = QPushButton("Gerar em lote…", objectName="ghost")
         self.btn_batch.setToolTip("Muitas falas de uma vez, a partir de uma lista feita por outro app")
@@ -438,7 +438,7 @@ class VozStudio(QWidget):
         self.load_voices()
         from .cuda_setup import gpu_present
         if not gpu_present():
-            self.status.setText("Não encontrei uma placa NVIDIA: os motores funcionam, mas ficam muito lentos.")
+            self.status.show_state("info", "Não encontrei uma placa NVIDIA: os motores funcionam, mas ficam muito lentos.")
 
     # ---- estado da tela ----
     def engine(self) -> str:
@@ -512,14 +512,16 @@ class VozStudio(QWidget):
         self._cancel.clear()
 
         def run():
-            error = ""
+            error = details = ""
             try:
                 job()
             except engines.Cancelled:
                 error = "Cancelado."
             except Exception as e:  # noqa: BLE001
                 error = "Cancelado." if self._cancel.is_set() else str(e) or type(e).__name__
-            self.sig.finished.emit(error)
+                details = getattr(e, "details", "")
+            self.sig.finished.emit(error, details)
+        self.status.show_state("work", "Começando…")
         self._thread = threading.Thread(target=run, daemon=True)
         self._thread.start()
         self.refresh()
@@ -559,18 +561,27 @@ class VozStudio(QWidget):
 
     def cancel(self) -> None:
         self._cancel.set()
-        self.status.setText("Cancelando…")
+        self.status.show_state("work", "Cancelando…")
         engines.close_active()  # interrompe uma fala no meio; a instalação para sozinha pelo aviso acima
+
+    def _on_status(self, m: str) -> None:
+        self._last = m
+        if not self._cancel.is_set():
+            self.status.show_state("work", m)
 
     def _on_spoke(self, r: dict) -> None:
         self.results[r["engine"]] = r["path"]
         self.state[r["engine"]].setText(f"Fala de {r['seconds']:.0f} s, gerada em {r['took']:.0f} s")
         self.refresh()
 
-    def _on_finished(self, error: str) -> None:
+    def _on_finished(self, error: str, details: str) -> None:
         self._thread = None
-        if error:
-            self.status.setText(error)
+        if self._cancel.is_set():
+            self.status.show_state("info", "Cancelado.")
+        elif error:
+            self.status.show_state("error", "Não deu certo", error, details)
+        else:
+            self.status.show_state("ok", self._last)
         if self._cancel.is_set():
             engines.close_active()  # cancelado enquanto o motor abria: ele pode ter ficado carregado
         self.refresh()
