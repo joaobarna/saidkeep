@@ -280,3 +280,23 @@ def test_engine_env_drops_the_app_dlls(tmp_path, monkeypatch):
     env = engines._without_app({"Path": j([str(app / "_internal"), str(other), str(app)]), "SSL_CERT_FILE": str(app / "_internal" / "c.pem"),
                                 "TEMP": str(tmp_path), "ARCH": "AMD64"}, [app])
     assert env == {"Path": str(other), "TEMP": str(tmp_path), "ARCH": "AMD64"}
+
+
+def test_engine_python_is_repaired_without_reinstalling(tmp_path, monkeypatch):
+    import sys
+    from pathlib import Path
+    py = tmp_path / "qwen3" / "env" / "bin" / "python"
+    calls, works = [], []
+    monkeypatch.setattr(engines, "engines_dir", lambda: tmp_path)
+    monkeypatch.setattr(engines, "_python", lambda e: Path(sys.executable) if works else py)
+    monkeypatch.setattr(engines, "_uv", lambda say, stop: "uv")
+    monkeypatch.setattr(engines, "_run", lambda cmd, *a: calls.append(cmd[1]))
+    with pytest.raises(engines.EngineError, match="mesmo depois do conserto") as e:
+        engines._ensure_python("qwen3")
+    assert calls == ["python", "venv"] and "a pasta não existe" in e.value.details
+    monkeypatch.setattr(engines, "_run", lambda cmd, *a: works.append(cmd))
+    engines._ensure_python("qwen3")
+    assert "--allow-existing" in works[1] and "--clear" not in works[1]   # os pacotes do motor ficam
+    done = len(works)
+    engines._ensure_python("qwen3")                                       # funcionando: não mexe
+    assert len(works) == done

@@ -227,6 +227,46 @@ def install(engine_id: str, progress: Callable[[str], None] | None = None, cance
     say(f"{s.label}: instalado.")
 
 
+def _python_error(engine_id: str) -> str:
+    """Vazio se o Python do motor abre; senão, o motivo e onde ele deveria estar."""
+    try:
+        r = _popen([str(_python(engine_id)), "-I", "-c", ""], env=_env(engine_id), stdin=subprocess.DEVNULL,
+                   stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        out = r.communicate()[0].decode("utf-8", "replace").strip()
+        if r.returncode == 0:
+            return ""
+    except OSError as e:
+        out = str(e)
+    try:
+        cfg = (engines_dir() / engine_id / "env" / "pyvenv.cfg").read_text(encoding="utf-8", errors="replace").strip()
+    except OSError as e:
+        cfg = str(e)
+    base = engines_dir() / "python"
+    found = [f"{p.name} (abre: {p.exists()})" for p in sorted(base.iterdir())] if base.is_dir() else ["a pasta não existe"]
+    return f"{out}\n\n{cfg}\n\n{base}: {', '.join(found)}"
+
+
+def _ensure_python(engine_id: str) -> None:
+    """O Python do motor é só um atalho para o Python base, em `motores/python`. Se ele não abre, refaz os dois.
+
+    Os pacotes e os modelos ficam como estão: o conserto baixa só o Python (dezenas de MB)."""
+    error = _python_error(engine_id)
+    if not error:
+        return
+    log.warning("o Python do motor %s não abre, consertando:\n%s", engine_id, error)
+    say, stop, env = (lambda m: None), (lambda: False), _env(engine_id)
+    try:
+        uv = _uv(say, stop)
+        _run([uv, "python", "install", "--reinstall", PYTHON], env, say, stop)
+        _run([uv, "venv", "--allow-existing", "--managed-python", "--python", PYTHON,
+              str(engines_dir() / engine_id / "env")], env, say, stop)
+    except Exception as e:
+        raise EngineError(f"O Python do motor de voz não abre e não consegui consertar: {e}", error) from e
+    if after := _python_error(engine_id):
+        raise EngineError("O Python do motor de voz não abre, mesmo depois do conserto.", after)
+    log.info("Python do motor %s consertado", engine_id)
+
+
 def uninstall(engine_id: str) -> None:
     spec(engine_id)
     close_active()
@@ -262,8 +302,11 @@ class WorkerEngine:
     def _read(self) -> dict:
         line = self._p.stdout.readline()
         if not line:
-            self._p.kill()  # a saída fechou: garante que o processo acabou, para o próximo pedido abrir outro
-            self._p.wait()
+            try:
+                self._p.wait(timeout=5)  # espera sair sozinho: o kill() no Windows trocaria o código real por 1
+            except subprocess.TimeoutExpired:
+                self._p.kill()  # garante que o processo acabou, para o próximo pedido abrir outro
+                self._p.wait()
             code = self._p.returncode
             raise EngineError(f"O motor de voz fechou sozinho (código {code & 0xFFFFFFFF:#x}).", self._tail())
         return json.loads(line)
@@ -320,6 +363,7 @@ def get_engine(engine_id: str):
     close_active()
     if not installed(engine_id):
         raise EngineError(f"O motor {s.label} não está instalado. Instale no botão 🎙 ou com: saidkeep voz instalar --motor {engine_id}")
+    _ensure_python(engine_id)
     _active = WorkerEngine(engine_id)
     try:
         _active.wait_ready()

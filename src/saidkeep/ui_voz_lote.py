@@ -8,11 +8,11 @@ from pathlib import Path
 from PySide6.QtCore import QObject, QUrl, Signal
 from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
 from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QDialog, QFileDialog, QHBoxLayout, QHeaderView, QLabel,
-                               QMessageBox, QPushButton, QTableWidget, QTableWidgetItem, QVBoxLayout)
+                               QMessageBox, QProgressBar, QPushButton, QTableWidget, QTableWidgetItem, QVBoxLayout)
 
 from .ui_voz_aviso import Banner
 from .voz import engines
-from .voz.batch import BatchJob, Item, load_list
+from .voz.batch import Batch, BatchJob, Item, keep_list, kept_lists, load_list, percent
 
 
 class _Signals(QObject):
@@ -29,6 +29,7 @@ class BatchDialog(QDialog):
             from .runtime import data_dir
             out_root = data_dir() / "voz" / "lotes"
         self.store, self.voice, self.engine_id, self.out_root = store, voice, engine, Path(out_root)
+        self.lists_dir = self.out_root.parent / "listas"  # cópia das listas abertas, para não procurar o arquivo de novo
         self.job: BatchJob | None = None
         self.errors: dict[str, str] = {}
         self._thread: threading.Thread | None = None
@@ -48,7 +49,7 @@ class BatchDialog(QDialog):
         label = engines.ENGINES[engine].label if engine in engines.ENGINES else engine
         lay.addWidget(QLabel(f"Voz: {store.get(voice).name}  ·  Motor: {label}", objectName="note"))
         top = QHBoxLayout()
-        self.btn_open = QPushButton("Abrir lista…", objectName="ghost")
+        self.btn_open = QPushButton("Abrir outra…", objectName="ghost")
         self.btn_open.clicked.connect(self.choose_list)
         self.only_check = QCheckBox("Mostrar só as que precisam de atenção")
         self.only_check.toggled.connect(self.refresh)
@@ -56,13 +57,28 @@ class BatchDialog(QDialog):
         self.style_box = QComboBox()
         fill_styles(self.style_box, store, voice, style)
         self.style_box.currentIndexChanged.connect(self._style_changed)
-        top.addWidget(self.btn_open)
-        top.addSpacing(12)
+        self.lists = QComboBox()
+        self.lists.setPlaceholderText("Nenhuma lista guardada")
+        self.lists.setMinimumWidth(260)
+        self.lists.activated.connect(lambda _i: self.open_list(self.lists.currentData()))
+        pick = QHBoxLayout()
+        pick.addWidget(QLabel("Lista"))
+        pick.addWidget(self.lists, 1)
+        pick.addWidget(self.btn_open)
+        lay.addLayout(pick)
         top.addWidget(QLabel("Jeito de falar"))
         top.addWidget(self.style_box)
         top.addStretch()
         top.addWidget(self.only_check)
         lay.addLayout(top)
+        total = QHBoxLayout()
+        self.total_bar = QProgressBar(objectName="total")
+        self.total_bar.setTextVisible(False)
+        self.total_bar.setFixedHeight(14)
+        self.total_text = QLabel(objectName="avisoTitulo")
+        total.addWidget(self.total_bar, 1)
+        total.addWidget(self.total_text)
+        lay.addLayout(total)
         self.status = Banner()  # em cima da lista: é o que diz se está trabalhando, se acabou ou se falhou
         self.status.show_state("info", "Abra a lista de falas", "É o arquivo .json feito pelo outro app.")
         self._doing: Item | None = None
@@ -100,6 +116,9 @@ class BatchDialog(QDialog):
         self.player = QMediaPlayer(self)
         self.player.setAudioOutput(self.out)
         self.refresh()
+        self._fill_lists()
+        if self.lists.count():  # volta para a última lista usada, na etapa em que ela parou
+            self.open_list(self.lists.itemData(0))
 
     # ---- estado ----
     def busy(self) -> bool:
@@ -110,15 +129,41 @@ class BatchDialog(QDialog):
         if path:
             self.open_list(Path(path))
 
+    def _job(self, batch: Batch) -> BatchJob:
+        # pasta própria por lista, voz e motor: trocar de voz não mistura os áudios
+        return BatchJob(batch, self.store, self.voice, self.engine_id,
+                        self.out_root / f"{batch.name}_{self.voice}_{self.engine_id}", self.style_box.currentData() or "")
+
+    @staticmethod
+    def _progress(job: BatchJob) -> tuple[int, int]:
+        total = len(job.batch.items)
+        return total - len(job.pending()), total
+
+    def _fill_lists(self) -> None:
+        self.lists.clear()
+        for path, batch in kept_lists(self.lists_dir):
+            done, total = self._progress(self._job(batch))
+            self.lists.addItem(f"{batch.name}  ·  {done} de {total} prontas  ·  {percent(done, total)}%", path)
+
+    def _show_total(self) -> None:
+        done, total = self._progress(self.job) if self.job else (0, 0)
+        for w in (self.total_bar, self.total_text):
+            w.setVisible(bool(total))
+        self.total_bar.setRange(0, total or 1)
+        self.total_bar.setValue(done)
+        self.total_text.setText(f"{percent(done, total)}% da lista  ·  {done} de {total}")
+
     def open_list(self, path: Path) -> None:
         try:
             batch = load_list(path)
-        except ValueError as e:
+            keep_list(path, self.lists_dir)
+        except (ValueError, OSError) as e:
             QMessageBox.warning(self, "Voz Avatar", str(e))
             return
-        # pasta própria por lista, voz e motor: trocar de voz não mistura os áudios
-        self.job = BatchJob(batch, self.store, self.voice, self.engine_id,
-                            self.out_root / f"{batch.name}_{self.voice}_{self.engine_id}", self.style_box.currentData() or "")
+        self._release_player()
+        self.job = self._job(batch)
+        self._fill_lists()
+        self.lists.setCurrentIndex(0)
         self.errors.clear()
         self.table.setRowCount(len(batch.items))
         for r, it in enumerate(batch.items):
@@ -133,6 +178,13 @@ class BatchDialog(QDialog):
             self.job.style = self.style_box.currentData() or ""
             self.refresh()
             self._summary()
+            self._relist()
+
+    def _relist(self) -> None:
+        """Atualiza a situação de cada lista no seletor, sem trocar a que está aberta."""
+        now = self.lists.currentIndex()
+        self._fill_lists()
+        self.lists.setCurrentIndex(now)
 
     def _state(self, it: Item) -> tuple[str, bool]:
         """(texto da situação, precisa de atenção)"""
@@ -174,7 +226,9 @@ class BatchDialog(QDialog):
                 self.table.item(r, 1).setToolTip(text)
                 self.table.setRowHidden(r, self.only_check.isChecked() and not attention)
         sel = self.selected()
+        self._show_total()
         self.btn_open.setEnabled(not busy)
+        self.lists.setEnabled(not busy and self.lists.count() > 0)
         self.style_box.setEnabled(not busy and self.style_box.count() > 1)
         self.btn_run.setVisible(not busy)
         self.btn_run.setEnabled(missing > 0)
@@ -233,7 +287,7 @@ class BatchDialog(QDialog):
         if self._count >= 3:  # antes disso a conta ainda não diz nada
             mins = round((time.monotonic() - self._first) / self._count * (self._total - self._count) / 60)
             left = f"  ·  faltam uns {mins} min" if mins else "  ·  falta menos de 1 min"
-        self.status.show_state("work", f"Gerando {self._count + 1} de {self._total}{left}", f"“{it.text}”",
+        self.status.show_state("work", f"Gerando {self._count + 1} de {self._total}  ·  {percent(self._count, self._total)}%{left}", f"“{it.text}”",
                                done=self._count, total=self._total)
 
     def _on_item(self, it: Item, info: dict | None, error: str) -> None:
@@ -242,10 +296,12 @@ class BatchDialog(QDialog):
         self._doing = None
         self._count += 1
         self._row(it)
+        self._show_total()
 
     def _on_finished(self, error: str, details: str) -> None:
         self._thread, self._doing = None, None
         stopped = self._cancel.is_set()
+        self._relist()
         self.refresh()
         self._summary()
         if stopped:

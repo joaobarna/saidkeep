@@ -66,6 +66,34 @@ def load_list(path: Path) -> Batch:
     return b
 
 
+def keep_list(path: Path, folder: Path) -> Path:
+    """Guarda uma cópia da lista em `folder`, para reabrir sem procurar o arquivo. Mesmo nome: a nova substitui a antiga."""
+    dest = Path(folder) / f"{load_list(path).name}.json"
+    if Path(path).resolve() != dest.resolve():
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        tmp = dest.with_suffix(".novo")
+        tmp.write_bytes(Path(path).read_bytes())
+        os.replace(tmp, dest)
+    os.utime(dest)  # a última usada fica em primeiro
+    return dest
+
+
+def kept_lists(folder: Path) -> list[tuple[Path, Batch]]:
+    """As listas guardadas, da última usada para a mais antiga. Uma estragada fica de fora."""
+    out = []
+    for p in sorted(Path(folder).glob("*.json"), key=lambda p: p.stat().st_mtime, reverse=True):
+        try:
+            out.append((p, load_list(p)))
+        except ValueError:
+            continue
+    return out
+
+
+def percent(done: int, total: int) -> int:
+    """Arredonda para baixo: 100% só quando acabou mesmo."""
+    return done * 100 // total if total else 0
+
+
 def trim(audio: np.ndarray, sr: int, pad_s: float = 0.04) -> np.ndarray:
     """Tira o silêncio das pontas, para a fala entrar na hora do toque, com uma rampa curta contra estalo."""
     x = np.array(audio, dtype="float32").reshape(-1)

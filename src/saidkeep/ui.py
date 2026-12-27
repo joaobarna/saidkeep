@@ -147,6 +147,8 @@ QFrame#aviso[tipo="ok"] {{ border: 1px solid {t['accent']}; }}
 QFrame#aviso[tipo="error"] {{ border: 2px solid {t['danger']}; }}
 QFrame#aviso QLabel {{ background: transparent; }}
 QLabel#avisoTitulo {{ font-weight: 700; }}
+QProgressBar#total {{ background: {t['border']}; border: none; border-radius: 7px; }}
+QProgressBar#total::chunk {{ background: {t['accent']}; border-radius: 7px; }}
 QFrame#aviso QProgressBar {{ background: {t['border']}; border: none; border-radius: 4px; }}
 QFrame#aviso QProgressBar::chunk {{ background: {t['accent']}; border-radius: 4px; }}
 QPushButton#flat {{ background: transparent; border: none; border-radius: 8px; padding: 8px 12px; font-weight: 600; }}
@@ -289,6 +291,30 @@ def copy_icon(color: str, size: int = 64) -> QIcon:
     p.drawRoundedRect(QRectF(s * 0.16, s * 0.30, s * 0.50, s * 0.56), s * 0.08, s * 0.08)
     p.end()
     return QIcon(pm)
+
+
+def tab_icon(kind: str, color: str, selected: str, s: int = 64) -> QIcon:
+    """Aba: "transcricao" = balão de fala com linhas de texto; "voz" = pessoa com ondas de som. Uma cor por estado da aba."""
+    icon = QIcon()
+    for c, state in ((color, QIcon.Off), (selected, QIcon.On)):
+        pm = QPixmap(s, s)
+        pm.fill(Qt.transparent)
+        p = QPainter(pm)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.setPen(QPen(QColor(c), s * 0.085, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+        if kind == "transcricao":
+            p.drawRoundedRect(QRectF(s * 0.08, s * 0.12, s * 0.84, s * 0.60), s * 0.14, s * 0.14)
+            p.drawPolyline([QPointF(s * 0.28, s * 0.74), QPointF(s * 0.28, s * 0.92), QPointF(s * 0.48, s * 0.74)])
+            p.drawLine(QPointF(s * 0.28, s * 0.33), QPointF(s * 0.72, s * 0.33))
+            p.drawLine(QPointF(s * 0.28, s * 0.51), QPointF(s * 0.56, s * 0.51))
+        else:
+            p.drawEllipse(QRectF(s * 0.19, s * 0.12, s * 0.32, s * 0.32))
+            p.drawArc(QRectF(s * 0.06, s * 0.58, s * 0.58, s * 0.62), 0, 180 * 16)
+            for d in (0.20, 0.44):
+                p.drawArc(QRectF(s * (0.56 - d / 2), s * (0.30 - d / 2), s * (d + 0.16), s * d), -50 * 16, 100 * 16)
+        p.end()
+        icon.addPixmap(pm, QIcon.Normal, state)
+    return icon
 
 
 def rec_icon(recording: bool, red: str, size: int = 64) -> QIcon:
@@ -1557,6 +1583,8 @@ class Window(QWidget):
         self.mini.dot.setStyleSheet(f"color: {t['danger']};")
         self.btn_copy.setIcon(copy_icon(t["text"]))
         self.bubbles.word_bg, self.bubbles.word_fg = t["bg"], t["text"]
+        for i, kind in enumerate(("transcricao", "voz")):
+            self.tabs.setTabIcon(i, tab_icon(kind, t["muted"], t["bg"]))
         self._update_rec_icon()
 
     def _update_rec_icon(self):

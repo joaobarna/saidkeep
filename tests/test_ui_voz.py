@@ -217,6 +217,15 @@ def test_batch_dialog_generates_filters_and_redoes(app, tmp_path, monkeypatch):
     _wait(app, lambda: not d.busy())
     assert d.status.kind == "error" and "0xc0000005" in d.status.text() and d.status.more.isVisibleTo(d)
     d.reject()
+    lst.write_text(json.dumps({"nome": "outra", "falas": [{"arquivo": "a", "texto": "A!"}, {"arquivo": "b", "texto": "B!"}]}))
+    d.open_list(lst)
+    lst.unlink()                                             # o arquivo original não faz mais falta
+    d = BatchDialog(None, store, voice, "teste", tmp_path / "lotes")
+    assert d.lists.currentText() == "outra  ·  0 de 2 prontas  ·  0%" and d.btn_run.text() == "Gerar 2 falas"   # reabre a última
+    d.lists.setCurrentIndex(1)
+    d.lists.activated.emit(1)
+    assert d.job.batch.name == "jogo" and d.total_text.text() == "100% da lista  ·  2 de 2" and d.lists.isEnabled()
+    d.reject()
 
 
 def test_history_selects_group_filters_and_deletes(app, tmp_path, monkeypatch):
