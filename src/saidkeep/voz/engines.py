@@ -146,7 +146,7 @@ def _run(cmd: list[str], env: dict, say, stop) -> None:
 
     def pump():
         for raw in proc.stdout:
-            line = raw.decode("utf-8", "replace").split("\r")[-1].strip()
+            line = raw.decode("utf-8", "replace").strip().split("\r")[-1].strip()  # strip antes: no Windows a linha acaba em \r\n
             if line:
                 log.info("motor de voz: %s", line)
                 tail.append(line)

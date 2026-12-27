@@ -264,5 +264,8 @@ def test_run_step_fails_with_output_and_can_be_cancelled(tmp_path):
     import sys
     with pytest.raises(ValueError, match="explodiu"):
         engines._run([sys.executable, "-c", "print('explodiu'); raise SystemExit(2)"], dict(os.environ), None, lambda: False)
+    crlf = "import sys; sys.stdout.buffer.write(b'10%\\r90%\\r\\nfim do disco\\r\\n'); raise SystemExit(2)"  # como no Windows
+    with pytest.raises(ValueError, match=r"90% \| fim do disco"):
+        engines._run([sys.executable, "-c", crlf], dict(os.environ), None, lambda: False)
     with pytest.raises(engines.Cancelled):
         engines._run([sys.executable, "-c", "import time; time.sleep(60)"], dict(os.environ), None, lambda: True)
