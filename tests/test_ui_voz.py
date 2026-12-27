@@ -225,6 +225,11 @@ def test_batch_dialog_generates_filters_and_redoes(app, tmp_path, monkeypatch):
     assert d.lists.currentText() == "outra  ·  0 de 2 prontas  ·  0%" and d.btn_run.text() == "Gerar 2 falas"   # reabre a última
     d.lists.setCurrentIndex(1)
     d.lists.activated.emit(1)
+    d.btn_all.click()
+    assert len(d.selected()) == 2 and d.btn_all.text() == "Desmarcar todas" and d.btn_redo.text() == "Refazer 2 selecionadas"
+    d.btn_all.click()
+    assert not d.selected() and d.btn_all.text() == "Selecionar todas" and not d.btn_redo.isEnabled()
+    assert [d.lists.itemText(i).split()[0] for i in range(2)] == ["jogo", "outra"]
     assert d.job.batch.name == "jogo" and d.total_text.text() == "100% da lista  ·  2 de 2" and d.lists.isEnabled()
     d.reject()
 

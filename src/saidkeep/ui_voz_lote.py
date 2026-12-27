@@ -70,6 +70,11 @@ class BatchDialog(QDialog):
         top.addWidget(self.style_box)
         top.addStretch()
         top.addWidget(self.only_check)
+        self.btn_all = QPushButton("Selecionar todas", objectName="ghost")
+        self.btn_all.setAutoDefault(False)
+        self.btn_all.clicked.connect(self.toggle_all)
+        top.addSpacing(8)
+        top.addWidget(self.btn_all)
         lay.addLayout(top)
         total = QHBoxLayout()
         self.total_bar = QProgressBar(objectName="total")
@@ -143,7 +148,11 @@ class BatchDialog(QDialog):
         self.lists.clear()
         for path, batch in kept_lists(self.lists_dir):
             done, total = self._progress(self._job(batch))
-            self.lists.addItem(f"{batch.name}  ·  {done} de {total} prontas  ·  {percent(done, total)}%", path)
+            self.lists.addItem(self._list_label(batch.name, done, total), path)
+
+    @staticmethod
+    def _list_label(name: str, done: int, total: int) -> str:
+        return f"{name}  ·  {done} de {total} prontas  ·  {percent(done, total)}%"
 
     def _show_total(self) -> None:
         done, total = self._progress(self.job) if self.job else (0, 0)
@@ -152,6 +161,8 @@ class BatchDialog(QDialog):
         self.total_bar.setRange(0, total or 1)
         self.total_bar.setValue(done)
         self.total_text.setText(f"{percent(done, total)}% da lista  ·  {done} de {total}")
+        if self.job and self.lists.currentIndex() >= 0:
+            self.lists.setItemText(self.lists.currentIndex(), self._list_label(self.job.batch.name, done, total))
 
     def open_list(self, path: Path) -> None:
         try:
@@ -217,6 +228,17 @@ class BatchDialog(QDialog):
         return [self.job.batch.items[r] for r in sorted({i.row() for i in self.table.selectedIndexes()})
                 if not self.table.isRowHidden(r)] if self.job else []
 
+    def _all_selected(self) -> bool:
+        shown = sum(not self.table.isRowHidden(r) for r in range(self.table.rowCount()))
+        return shown > 0 and len(self.selected()) == shown
+
+    def toggle_all(self) -> None:
+        """Marca todas as falas que estão à vista; se já estão todas marcadas, desmarca."""
+        if self._all_selected():
+            self.table.clearSelection()
+        else:
+            self.table.selectAll()
+
     def refresh(self) -> None:
         busy, missing = self.busy(), len(self.job.pending()) if self.job else 0
         if self.job:
@@ -227,6 +249,8 @@ class BatchDialog(QDialog):
                 self.table.setRowHidden(r, self.only_check.isChecked() and not attention)
         sel = self.selected()
         self._show_total()
+        self.btn_all.setText("Desmarcar todas" if self._all_selected() else "Selecionar todas")
+        self.btn_all.setEnabled(bool(self.job) and not busy)
         self.btn_open.setEnabled(not busy)
         self.lists.setEnabled(not busy and self.lists.count() > 0)
         self.style_box.setEnabled(not busy and self.style_box.count() > 1)
