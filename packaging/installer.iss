@@ -18,6 +18,11 @@ DefaultGroupName={#AppName}
 DisableProgramGroupPage=yes
 ; instala só para o usuário (sem pedir administrador)
 PrivilegesRequired=lowest
+; O Inno 6.7+ proíbe o próprio processo de seguir junções de pasta criadas sem administrador, e o app que ele reabre no fim
+; herda isso: o motor de voz não achava o Python dele, que fica atrás de uma junção. Aqui nada roda como administrador.
+#if Ver >= 0x06070000
+RedirectionGuard=no
+#endif
 OutputDir=..\dist
 OutputBaseFilename=SaidKeep-Setup-{#AppVersion}
 SetupIconFile=..\src\saidkeep\assets\saidkeep.ico
