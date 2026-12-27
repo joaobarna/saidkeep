@@ -1553,8 +1553,8 @@ class Window(QWidget):
         self.tabs.setCursor(Qt.PointingHandCursor)
         self.tabs.addTab("Transcrição")
         self.tabs.addTab("Voz Avatar")
-        sl.insertWidget(0, self.tabs)  # no alto da coluna da esquerda: o resto usa a altura toda
-        sl.insertSpacing(1, 6)
+        sl.insertWidget(2, self.tabs)  # logo abaixo do nome do app, fixos nas duas telas
+        sl.insertSpacing(3, 6)
         self.voz = None  # a aba da voz só é montada quando aberta
         self.voz_scroll = QScrollArea()  # a tela da voz é mais larga que a janela mínima
         self.voz_scroll.setWidgetResizable(True)
